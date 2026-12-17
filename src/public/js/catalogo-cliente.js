@@ -1,50 +1,60 @@
 import { consultar } from './graphql.js';
 
-export const QUERY_CATALOGO = `
-  query Catalogo($categoria: String, $busqueda: String) {
-    productos(categoria: $categoria, busqueda: $busqueda) {
-      id
-      nombre
-      categoria
-      precio
-      disponible
-      imagenUrl
+export const OPERACIONES_CATALOGO = {
+  catalogo: `
+    query Catalogo($categoria: String, $busqueda: String) {
+      productos(categoria: $categoria, busqueda: $busqueda) {
+        id
+        nombre
+        categoria
+        precio
+        disponible
+        imagenUrl
+      }
     }
-  }
-`;
+  `,
+  crearPedido: `
+    mutation CrearPedido($input: CrearPedidoInput!) {
+      crearPedido(input: $input) {
+        id
+        estado
+        total
+      }
+    }
+  `,
+  crearResena: `
+    mutation CrearResena($input: CrearResenaInput!) {
+      crearResena(input: $input) {
+        id
+        texto
+        puntaje
+      }
+    }
+  `,
+};
 
-export const MUTATION_CREAR_PEDIDO = `
-  mutation CrearPedido($input: CrearPedidoInput!) {
-    crearPedido(input: $input) {
-      id
-      estado
-      total
-    }
-  }
-`;
+function clonarCarrito(carrito) {
+  return (carrito ?? []).map((item) => ({ ...item }));
+}
 
-export const MUTATION_CREAR_RESENA = `
-  mutation CrearResena($input: CrearResenaInput!) {
-    crearResena(input: $input) {
-      id
-      texto
-      puntaje
-    }
-  }
-`;
+function mapearItemsInput(carrito) {
+  return carrito.map(({ productoId, cantidad }) => ({ productoId, cantidad }));
+}
 
 export async function obtenerCatalogo({ categoria = null, busqueda = null } = {}) {
-  const data = await consultar(QUERY_CATALOGO, { categoria, busqueda });
+  const data = await consultar(OPERACIONES_CATALOGO.catalogo, { categoria, busqueda });
   return data?.productos ?? [];
 }
 
 export async function enviarPedido(carrito, mesaId = null) {
-  const copiaCarrito = carrito.map((item) => ({ ...item }));
+  const copiaCarrito = clonarCarrito(carrito);
+  const input = {
+    mesaId: mesaId || null,
+    items: mapearItemsInput(copiaCarrito),
+  };
+
   try {
-    const items = copiaCarrito.map(({ productoId, cantidad }) => ({ productoId, cantidad }));
-    const data = await consultar(MUTATION_CREAR_PEDIDO, {
-      input: { mesaId: mesaId || null, items },
-    });
+    const data = await consultar(OPERACIONES_CATALOGO.crearPedido, { input });
     return {
       ok: true,
       pedido: data.crearPedido,
@@ -62,6 +72,6 @@ export async function enviarPedido(carrito, mesaId = null) {
 }
 
 export async function enviarResena(input) {
-  const data = await consultar(MUTATION_CREAR_RESENA, { input });
+  const data = await consultar(OPERACIONES_CATALOGO.crearResena, { input });
   return data.crearResena;
 }
