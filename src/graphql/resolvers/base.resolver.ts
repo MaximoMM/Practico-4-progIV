@@ -12,24 +12,20 @@ interface ServicioPedidos {
   buscarPorId?: (id: string) => Promise<unknown>;
 }
 
-function obtenerServicioCatalogo(): ServicioCatalogo {
-  const mod = catalogoServiceModule as unknown as {
-    catalogoService?: ServicioCatalogo;
-    default?: ServicioCatalogo;
-  };
-  return mod.catalogoService ?? mod.default ?? (catalogoServiceModule as unknown as ServicioCatalogo);
+function resolverServicio<T>(modulo: unknown, exportacionNombrada: string): T {
+  const mod = modulo as Record<string, unknown> & { default?: T };
+  const instancia = mod[exportacionNombrada] ?? mod.default ?? modulo;
+  return instancia as T;
 }
 
-function obtenerServicioPedidos(): ServicioPedidos {
-  const mod = pedidosServiceModule as unknown as {
-    pedidosService?: ServicioPedidos;
-    default?: ServicioPedidos;
-  };
-  return mod.pedidosService ?? mod.default ?? (pedidosServiceModule as unknown as ServicioPedidos);
-}
-
-const catalogoService = obtenerServicioCatalogo();
-const pedidosService = obtenerServicioPedidos();
+const catalogoService = resolverServicio<ServicioCatalogo>(
+  catalogoServiceModule,
+  'catalogoService'
+);
+const pedidosService = resolverServicio<ServicioPedidos>(
+  pedidosServiceModule,
+  'pedidosService'
+);
 
 export const baseResolvers = {
   Query: {
@@ -41,9 +37,9 @@ export const baseResolvers = {
       _parent: unknown,
       args: { disponible?: boolean }
     ) => {
-      const fnListar = catalogoService.listar ?? catalogoService.obtenerTodos;
-      if (!fnListar) return [];
-      return fnListar.call(catalogoService, args);
+      const listarProductos = catalogoService.listar ?? catalogoService.obtenerTodos;
+      if (!listarProductos) return [];
+      return listarProductos.call(catalogoService, args);
     },
 
     producto: async (
@@ -58,9 +54,9 @@ export const baseResolvers = {
       _parent: unknown,
       args: { id: string }
     ) => {
-      const fnObtener = pedidosService.obtenerPorId ?? pedidosService.buscarPorId;
-      if (!fnObtener) return null;
-      return fnObtener.call(pedidosService, String(args.id));
+      const buscarPedido = pedidosService.obtenerPorId ?? pedidosService.buscarPorId;
+      if (!buscarPedido) return null;
+      return buscarPedido.call(pedidosService, String(args.id));
     },
 
     yo: (
