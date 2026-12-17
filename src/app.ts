@@ -1,22 +1,22 @@
 import path from 'path';
+import fs from 'fs';
 import crypto from 'crypto';
 import express from 'express';
 import helmet from 'helmet';
+import { ApolloServer } from '@apollo/server';
+import { expressMiddleware } from '@apollo/server/express4';
+import { GraphQLError, type GraphQLFormattedError } from 'graphql';
 
 import config from './config';
 import { leerCookies } from './middleware/sesion';
 import { rutaNoEncontrada, manejadorErrores } from './middleware/errores';
-import authRoutes from './routes/auth.routes';
-import productosRoutes from './routes/productos.routes';
-import pedidosRoutes from './routes/pedidos.routes';
-import reportesRoutes from './routes/reportes.routes';
-import comentariosRoutes from './routes/comentarios.routes';
-import adminRoutes from './routes/admin.routes';
-import debugRoutes from './routes/debug.routes';
-
-const app = express();
+import { resolvers } from './graphql/resolvers';
+import { crearContexto, type GraphqlContext } from './graphql/contexto';
 
 const METODOS_MUTACION = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+const schemaPath = path.join(__dirname, 'graphql', 'schema.graphql');
+const typeDefs = fs.readFileSync(schemaPath, 'utf8');
 
 function origenPermitido(req: express.Request): boolean {
   const hostEsperado = (req.get('x-forwarded-host') || req.get('host') || '').trim().toLowerCase();
@@ -47,84 +47,123 @@ function origenPermitido(req: express.Request): boolean {
   return true;
 }
 
-app.use(
-  helmet({
-    contentSecurityPolicy: {
-      directives: {
-        defaultSrc: ["'self'"],
-        scriptSrc: ["'self'"],
-        styleSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", 'data:'],
-        objectSrc: ["'none'"],
-        baseUri: ["'self'"],
-        frameAncestors: ["'none'"],
+function sanitizarErrorGraphql(
+  formattedError: GraphQLFormattedError,
+  error: unknown
+): GraphQLFormattedError {
+  const rawCode = formattedError.extensions?.code;
+  const code = typeof rawCode === 'string' && rawCode.length > 0 ? rawCode : 'INTERNAL_SERVER_ERROR';
+
+  if (code === 'INTERNAL_SERVER_ERROR') {
+    console.error('Error interno en GraphQL:', error);
+    return new GraphQLError('Error interno del servidor', {
+      extensions: {
+        code: 'INTERNAL_SERVER_ERROR',
       },
+    }).toJSON();
+  }
+
+  return new GraphQLError(formattedError.message, {
+    path: formattedError.path,
+    nodes: undefined,
+    source: undefined,
+    positions: undefined,
+    originalError: undefined,
+    extensions: {
+      code,
     },
-  })
-);
+  }).toJSON();
+}
 
-app.use(express.json({ limit: '1mb' }));
-app.use(express.urlencoded({ extended: true }));
+export async function crearApp(): Promise<express.Express> {
+  const app = express();
 
-// Archivos subidos por el panel de administración.
-app.use('/uploads', express.static(config.uploadsDir));
-
-// Sitio web estático
-app.use(express.static(path.join(__dirname, 'public')));
-
-// --- Token anti-CSRF (Double-Submit Cookie) ---------------------------------
-app.get('/api/csrf-token', (req, res) => {
-  const cookies = leerCookies(req);
-  const token = cookies.csrf || crypto.randomBytes(24).toString('hex');
-
-  res.cookie('csrf', token, {
-    path: '/',
-    httpOnly: false,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
+  const apolloServer = new ApolloServer<GraphqlContext>({
+    typeDefs,
+    resolvers,
+    formatError: sanitizarErrorGraphql,
   });
 
-  res.json({ token, csrfToken: token });
-});
+  await apolloServer.start();
 
-app.use('/api', (req, res, next) => {
-  if (!METODOS_MUTACION.has(req.method)) return next();
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:'],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          frameAncestors: ["'none'"],
+        },
+      },
+    })
+  );
 
-  if (!origenPermitido(req)) {
-    return res.status(403).json({ error: 'Origen de la petición no permitido (CSRF).' });
-  }
+  // Archivos subidos por el panel de administración.
+  app.use('/uploads', express.static(config.uploadsDir));
 
-  if (req.path === '/auth/login') return next();
+  // Sitio web estático
+  app.use(express.static(path.join(__dirname, 'public')));
 
-  const cookies = leerCookies(req);
-  const tokenCookie = cookies.csrf;
-  const tokenEnviado =
-    req.get('x-csrf-token') ||
-    (req.body && typeof req.body._csrf === 'string' ? req.body._csrf : undefined) ||
-    (typeof req.query._csrf === 'string' ? req.query._csrf : undefined);
+  // --- Token anti-CSRF (Double-Submit Cookie) ---------------------------------
+  app.get('/api/csrf-token', (req, res) => {
+    const cookies = leerCookies(req);
+    const token = cookies.csrf || crypto.randomBytes(24).toString('hex');
 
-  if (!tokenCookie || !tokenEnviado || tokenCookie !== tokenEnviado) {
-    return res.status(403).json({ error: 'Token anti-CSRF inválido o ausente.' });
-  }
+    res.cookie('csrf', token, {
+      path: '/',
+      httpOnly: false,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+    });
 
-  return next();
-});
+    res.json({ token, csrfToken: token });
+  });
 
-// --- API --------------------------------------------------------------------
-app.get('/api/salud', (req, res) => {
-  res.json({ ok: true, servicio: 'cafeteria-origen', hora: new Date().toISOString() });
-});
+  app.use('/api', express.json({ limit: '100kb' }), (req, res, next) => {
+    if (!METODOS_MUTACION.has(req.method)) return next();
 
-app.use('/api/auth', authRoutes);
-app.use('/api/productos', productosRoutes);
-app.use('/api/pedidos', pedidosRoutes);
-app.use('/api/reportes', reportesRoutes);
-app.use('/api/comentarios', comentariosRoutes);
-app.use('/api/admin', adminRoutes);
-app.use('/api/_diagnostico', debugRoutes);
+    if (!origenPermitido(req)) {
+      return res.status(403).json({ error: 'Origen de la petición no permitido (CSRF).' });
+    }
 
-app.use('/api', rutaNoEncontrada);
+    if (req.path === '/auth/login') return next();
 
-app.use(manejadorErrores);
+    const cookies = leerCookies(req);
+    const tokenCookie = cookies.csrf;
+    const tokenEnviado =
+      req.get('x-csrf-token') ||
+      (req.body && typeof req.body._csrf === 'string' ? req.body._csrf : undefined) ||
+      (typeof req.query._csrf === 'string' ? req.query._csrf : undefined);
 
-export default app;
+    if (!tokenCookie || !tokenEnviado || tokenCookie !== tokenEnviado) {
+      return res.status(403).json({ error: 'Token anti-CSRF inválido o ausente.' });
+    }
+
+    return next();
+  });
+
+  // --- Healthcheck y utilidades REST conservadas ----------------------------
+  app.get('/api/salud', (_req, res) => {
+    res.json({ ok: true, servicio: 'cafeteria-origen', hora: new Date().toISOString() });
+  });
+
+  // --- Endpoint GraphQL ------------------------------------------------------
+  app.use(
+    '/graphql',
+    express.json({ limit: '100kb' }),
+    expressMiddleware(apolloServer, {
+      context: crearContexto,
+    })
+  );
+
+  app.use('/api', rutaNoEncontrada);
+  app.use(manejadorErrores);
+
+  return app;
+}
+
+export default crearApp;
