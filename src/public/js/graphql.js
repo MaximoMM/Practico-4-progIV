@@ -1,5 +1,8 @@
+const ENDPOINT_GRAPHQL = '/graphql';
+const CODIGO_DEFECTO = 'INTERNAL_SERVER_ERROR';
+
 export class GraphQLError extends Error {
-  constructor(message, code = 'INTERNAL_SERVER_ERROR', errors = []) {
+  constructor(message, code = CODIGO_DEFECTO, errors = []) {
     super(message);
     this.name = 'GraphQLError';
     this.code = code;
@@ -7,43 +10,60 @@ export class GraphQLError extends Error {
   }
 }
 
-export async function consultar(operacion, variables = {}, operationName) {
-  const body = { query: operacion, variables };
+function construirPayload(operacion, variables, operationName) {
+  const payload = { query: operacion, variables };
   if (operationName) {
-    body.operationName = operationName;
+    payload.operationName = operationName;
   }
+  return JSON.stringify(payload);
+}
 
-  let res;
+async function enviarPeticionGraphQL(body) {
   try {
-    res = await fetch('/graphql', {
+    return await fetch(ENDPOINT_GRAPHQL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'same-origin',
-      body: JSON.stringify(body),
+      body,
     });
   } catch {
     throw new GraphQLError('Error de red', 'NETWORK_ERROR');
   }
+}
 
-  let dataJson;
+async function leerJsonSeguro(respuesta) {
   try {
-    dataJson = await res.json();
+    return await respuesta.json();
   } catch {
-    throw new GraphQLError('JSON inválido', 'INTERNAL_SERVER_ERROR');
+    throw new GraphQLError('JSON inválido', CODIGO_DEFECTO);
+  }
+}
+
+function extraerErrorGraphQL(cuerpo) {
+  if (!Array.isArray(cuerpo?.errors) || cuerpo.errors.length === 0) {
+    return null;
+  }
+  const primero = cuerpo.errors[0];
+  return new GraphQLError(
+    primero?.message || 'Error GraphQL',
+    primero?.extensions?.code || CODIGO_DEFECTO,
+    cuerpo.errors
+  );
+}
+
+export async function consultar(operacion, variables = {}, operationName) {
+  const body = construirPayload(operacion, variables, operationName);
+  const respuesta = await enviarPeticionGraphQL(body);
+  const cuerpo = await leerJsonSeguro(respuesta);
+
+  const errorGraphQL = extraerErrorGraphQL(cuerpo);
+  if (errorGraphQL) {
+    throw errorGraphQL;
   }
 
-  if (Array.isArray(dataJson.errors) && dataJson.errors.length > 0) {
-    const err = dataJson.errors[0];
-    throw new GraphQLError(
-      err.message || 'Error GraphQL',
-      err.extensions?.code || 'INTERNAL_SERVER_ERROR',
-      dataJson.errors
-    );
+  if (!respuesta.ok) {
+    throw new GraphQLError('Error HTTP', CODIGO_DEFECTO);
   }
 
-  if (!res.ok) {
-    throw new GraphQLError('Error HTTP', 'INTERNAL_SERVER_ERROR');
-  }
-
-  return dataJson.data;
+  return cuerpo.data;
 }
