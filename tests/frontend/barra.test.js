@@ -49,11 +49,12 @@ describe('Pantalla Cola de Barra', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     await import('../../src/public/js/barra.js');
-    await Promise.resolve();
-    await Promise.resolve();
-
-    expect(document.getElementById('lista-pendientes').textContent).toContain('Pedido #10 — Mesa 3');
-    expect(document.getElementById('lista-pendientes').textContent).toContain('2x Cortado');
+    await vi.waitFor(() => {
+      expect(document.getElementById('lista-pendientes').textContent).toContain(
+        'Pedido #10 — Mesa 3'
+      );
+      expect(document.getElementById('lista-pendientes').textContent).toContain('2x Cortado');
+    });
 
     const llamadasIniciales = fetchMock.mock.calls.length;
     await vi.advanceTimersByTimeAsync(10_000);
@@ -115,16 +116,17 @@ describe('Pantalla Cola de Barra', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     await import('../../src/public/js/barra.js');
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.waitFor(() => {
+      expect(document.querySelector('#lista-pendientes button')).not.toBeNull();
+    });
 
     const btn = document.querySelector('#lista-pendientes button');
-    expect(btn).not.toBeNull();
     btn.click();
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
 
-    expect(document.getElementById('lista-preparacion').textContent).toContain('Pedido #12 — Mesa 1');
+    await vi.waitFor(() => {
+      expect(document.getElementById('lista-preparacion').textContent).toContain(
+        'Pedido #12 — Mesa 1'
+      );
+    });
   });
 });

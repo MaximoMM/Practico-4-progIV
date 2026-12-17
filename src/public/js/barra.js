@@ -19,92 +19,116 @@ const MUTATION_CAMBIAR_ESTADO = `
   }
 `;
 
-export async function cargarCola() {
-  const elPendientes = document.getElementById('lista-pendientes');
-  const elPreparacion = document.getElementById('lista-preparacion');
-  const elError = document.getElementById('mensaje-error');
-  const elEstado = document.getElementById('estado-actualizacion');
-
-  const mostrarError = (texto) => {
-    if (!elError) return;
-    elError.textContent = texto;
-    elError.hidden = !texto;
+function obtenerElementosDom() {
+  return {
+    elPendientes: document.getElementById('lista-pendientes'),
+    elPreparacion: document.getElementById('lista-preparacion'),
+    elError: document.getElementById('mensaje-error'),
+    elEstado: document.getElementById('estado-actualizacion'),
   };
+}
 
-  const avanzarEstado = async (id, estado, btn) => {
+function establecerError(elError, mensaje) {
+  if (!elError) return;
+  elError.textContent = mensaje;
+  elError.hidden = !mensaje;
+}
+
+function crearListaItems(items) {
+  const ul = document.createElement('ul');
+  for (const item of items ?? []) {
+    const li = document.createElement('li');
+    li.textContent = `${item.cantidad}x ${item.producto?.nombre ?? 'Producto'}`;
+    ul.appendChild(li);
+  }
+  return ul;
+}
+
+function crearTarjetaPedido(pedido, configuracion, onCambiarEstado) {
+  const card = document.createElement('article');
+
+  const h3 = document.createElement('h3');
+  const mesaTexto = pedido.mesa?.numero ? `Mesa ${pedido.mesa.numero}` : 'Para llevar';
+  h3.textContent = `Pedido #${pedido.id} — ${mesaTexto}`;
+  card.appendChild(h3);
+
+  card.appendChild(crearListaItems(pedido.items));
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.textContent = configuracion.textoBoton;
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    await onCambiarEstado(pedido.id, configuracion.siguienteEstado, btn);
+  });
+  card.appendChild(btn);
+
+  return card;
+}
+
+function renderizarColumna(contenedor, pedidos, configuracion, onCambiarEstado) {
+  if (!contenedor) return;
+  contenedor.replaceChildren();
+
+  if (!pedidos.length) {
+    const p = document.createElement('p');
+    p.textContent = configuracion.textoVacio;
+    contenedor.appendChild(p);
+    return;
+  }
+
+  for (const pedido of pedidos) {
+    contenedor.appendChild(crearTarjetaPedido(pedido, configuracion, onCambiarEstado));
+  }
+}
+
+export async function cargarCola() {
+  const { elPendientes, elPreparacion, elError, elEstado } = obtenerElementosDom();
+
+  const onCambiarEstado = async (id, estado, btn) => {
     try {
       await consultar(MUTATION_CAMBIAR_ESTADO, { id, estado });
       await cargarCola();
     } catch (err) {
-      mostrarError(err.message);
+      establecerError(elError, err.message);
       btn.disabled = false;
     }
   };
 
-  const renderGrupo = (contenedor, pedidos, siguienteEstado, labelBtn, vacio) => {
-    if (!contenedor) return;
-    contenedor.replaceChildren();
-    if (!pedidos.length) {
-      const p = document.createElement('p');
-      p.textContent = vacio;
-      contenedor.appendChild(p);
-      return;
-    }
-    for (const pedido of pedidos) {
-      const card = document.createElement('article');
-      const h3 = document.createElement('h3');
-      const mesa = pedido.mesa?.numero ? `Mesa ${pedido.mesa.numero}` : 'Para llevar';
-      h3.textContent = `Pedido #${pedido.id} — ${mesa}`;
-      card.appendChild(h3);
-
-      const ul = document.createElement('ul');
-      for (const item of pedido.items ?? []) {
-        const li = document.createElement('li');
-        li.textContent = `${item.cantidad}x ${item.producto?.nombre ?? 'Producto'}`;
-        ul.appendChild(li);
-      }
-      card.appendChild(ul);
-
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.textContent = labelBtn;
-      btn.addEventListener('click', async () => {
-        btn.disabled = true;
-        await avanzarEstado(pedido.id, siguienteEstado, btn);
-      });
-      card.appendChild(btn);
-
-      contenedor.appendChild(card);
-    }
-  };
-
   try {
-    mostrarError('');
-    const [resPend, resPrep] = await Promise.all([
+    establecerError(elError, '');
+    const [resPendientes, resPreparacion] = await Promise.all([
       consultar(QUERY_PEDIDOS_POR_ESTADO, { estado: 'PENDIENTE' }),
       consultar(QUERY_PEDIDOS_POR_ESTADO, { estado: 'EN_PREPARACION' }),
     ]);
 
-    renderGrupo(
+    renderizarColumna(
       elPendientes,
-      resPend?.pedidos ?? [],
-      'EN_PREPARACION',
-      'Pasar a preparación',
-      'No hay pedidos pendientes.'
+      resPendientes?.pedidos ?? [],
+      {
+        siguienteEstado: 'EN_PREPARACION',
+        textoBoton: 'Pasar a preparación',
+        textoVacio: 'No hay pedidos pendientes.',
+      },
+      onCambiarEstado
     );
-    renderGrupo(
+
+    renderizarColumna(
       elPreparacion,
-      resPrep?.pedidos ?? [],
-      'LISTO',
-      'Marcar como listo',
-      'No hay pedidos en preparación.'
+      resPreparacion?.pedidos ?? [],
+      {
+        siguienteEstado: 'LISTO',
+        textoBoton: 'Marcar como listo',
+        textoVacio: 'No hay pedidos en preparación.',
+      },
+      onCambiarEstado
     );
 
     if (elEstado) {
       elEstado.textContent = `Última actualización: ${new Date().toLocaleTimeString('es-AR')}`;
     }
   } catch (err) {
-    mostrarError(err.message);
+    establecerError(elError, err.message);
   }
 }
 
