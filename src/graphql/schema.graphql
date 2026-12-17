@@ -1,0 +1,36 @@
+type Producto {
+  id: ID!
+  nombre: String!
+  precio: Float!
+  disponible: Boolean!
+}
+
+type ItemPedido {
+  id: ID!
+  productoId: ID!
+  cantidad: Int!
+  subtotal: Float!
+  producto: Producto
+}
+
+type Pedido {
+  id: ID!
+  estado: String!
+  total: Float!
+  items: [ItemPedido!]!
+}
+
+type Usuario {
+  id: ID!
+  email: String!
+  rol: String!
+}
+
+type Query {
+  saludGraphql: String!
+  versionGraphql: String!
+  productos(disponible: Boolean): [Producto!]!
+  producto(id: ID!): Producto
+  pedido(id: ID!): Pedido
+  yo: Usuario
+}
