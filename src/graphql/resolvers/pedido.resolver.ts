@@ -118,7 +118,10 @@ export const pedidoResolvers: Resolvers = {
         });
       }
 
-      const creado = await servicio.crear(parsed.data, ctx.usuario?.id);
+      const creado = await servicio.crear(
+        parsed.data,
+        ctx.usuario ? String(ctx.usuario.id) : undefined,
+      );
       return mapearPedido(creado);
     },
 

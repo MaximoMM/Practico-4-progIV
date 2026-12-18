@@ -14,12 +14,11 @@ export const usuarioYAdminResolvers: Resolvers = {
   Query: {
     yo: (_parent, _args, ctx) => {
       if (!ctx.usuario) return null;
-      const sesion = ctx.usuario as { id: string; usuario: string; email?: string; rol: string };
       return {
-        id: String(sesion.id),
-        usuario: sesion.usuario,
-        email: sesion.email ?? sesion.usuario,
-        rol: sesion.rol as never,
+        id: String(ctx.usuario.id),
+        usuario: ctx.usuario.username,
+        email: ctx.usuario.username,
+        rol: ctx.usuario.rol.toUpperCase() as never,
       };
     },
 
@@ -63,7 +62,7 @@ export const usuarioYAdminResolvers: Resolvers = {
 
       return {
         id: '1',
-        autor: ctx.usuario?.usuario ?? 'anonimo',
+        autor: ctx.usuario?.username ?? 'anonimo',
         texto: parsed.data.texto,
         puntaje: parsed.data.puntaje,
         creadaEn: new Date().toISOString(),

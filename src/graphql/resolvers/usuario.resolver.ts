@@ -16,7 +16,7 @@ export const usuarioResolvers: Resolvers = {
 
       return {
         id: String(ctx.usuario.id),
-        usuario: ctx.usuario.usuario,
+        usuario: ctx.usuario.username,
         rol: rolValido,
       };
     },

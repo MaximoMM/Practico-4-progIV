@@ -43,7 +43,6 @@ const MAX_INTENTOS_LOGIN_DEFECTO = Number(process.env.LOGIN_RATE_LIMIT_MAX || 5)
 const VENTANA_LOGIN_MS_DEFECTO = Number(
   process.env.LOGIN_RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000,
 );
-const METODOS_MUTACION = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 function origenPermitido(req: Request): boolean {
   const hostEsperado = (req.get('host') || '').trim().toLowerCase();
@@ -327,29 +326,6 @@ export async function crearApp(opciones: OpcionesApp = {}): Promise<express.Expr
     });
 
     res.json({ token, csrfToken: token });
-  });
-
-  app.use('/api', express.json({ limit: '100kb' }), (req, res, next) => {
-    if (!METODOS_MUTACION.has(req.method)) return next();
-
-    if (!origenPermitido(req)) {
-      return res.status(403).json({ error: 'Origen de la petición no permitido (CSRF).' });
-    }
-
-    if (req.path === '/auth/login') return next();
-
-    const cookies = leerCookies(req);
-    const tokenCookie = cookies.csrf;
-    const tokenEnviado =
-      req.get('x-csrf-token') ||
-      (req.body && typeof req.body._csrf === 'string' ? req.body._csrf : undefined) ||
-      (typeof req.query._csrf === 'string' ? req.query._csrf : undefined);
-
-    if (!tokenCookie || !tokenEnviado || tokenCookie !== tokenEnviado) {
-      return res.status(403).json({ error: 'Token anti-CSRF inválido o ausente.' });
-    }
-
-    return next();
   });
 
   app.get('/api/salud', (_req, res) => {

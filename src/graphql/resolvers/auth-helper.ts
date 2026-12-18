@@ -12,7 +12,8 @@ export function exigirSesion(ctx: GraphqlContext) {
 
 export function exigirRol(ctx: GraphqlContext, rolesPermitidos: RolSesion[]) {
   const usuario = exigirSesion(ctx);
-  if (!rolesPermitidos.includes(usuario.rol)) {
+  const rolActual = usuario.rol.toUpperCase() as RolSesion;
+  if (!rolesPermitidos.includes(rolActual)) {
     throw new GraphQLError('No tenés permisos para ejecutar esta acción', {
       extensions: { code: 'FORBIDDEN' },
     });

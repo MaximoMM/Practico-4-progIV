@@ -5,12 +5,6 @@ import { crearLoaders, type Loaders } from './loaders';
 
 export type RolSesion = 'ADMIN' | 'BARISTA' | 'MOZO' | 'CLIENTE';
 
-export interface UsuarioSesion {
-  id: string;
-  usuario: string;
-  rol: RolSesion;
-}
-
 export interface GraphqlContext {
   req: Request;
   res?: Response;

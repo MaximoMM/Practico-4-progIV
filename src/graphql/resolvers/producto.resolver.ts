@@ -22,6 +22,12 @@ export const productoResolvers: Resolvers = {
       const rows = await servicio.listar(filtroArg);
       return rows.map((r) => {
         const obj = r as Record<string, unknown>;
+        const disponible =
+          typeof obj.activo === 'boolean'
+            ? obj.activo
+            : typeof obj.disponible === 'boolean'
+              ? obj.disponible
+              : Boolean(obj.activo ?? obj.disponible);
         return {
           id: String(obj.id),
           tipo: String(obj.tipo ?? 'EXPRESO') as never,
@@ -39,6 +45,7 @@ export const productoResolvers: Resolvers = {
                 }
               : null,
           precio: Number(obj.precio ?? 0),
+          disponible,
         };
       });
     },
