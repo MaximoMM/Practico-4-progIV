@@ -11,7 +11,6 @@ import express, {
 import helmet from 'helmet';
 import { ApolloServer } from '@apollo/server';
 import { expressMiddleware } from '@apollo/server/express4';
-import { visit } from 'graphql';
 import { ApolloServerPluginLandingPageDisabled } from '@apollo/server/plugin/disabled';
 import { parse } from 'graphql';
 
@@ -23,9 +22,7 @@ import { resolvers } from './graphql/resolvers';
 import { crearContexto, type GraphqlContext } from './graphql/contexto';
 import {
   crearReglasSeguridad,
-  formatearErrorGraphql,
   rechazarBatching,
-  validarDocumentoGraphql,
   LIMITE_BODY_BYTES,
   contarIntentosLogin,
   crearFormatError,
@@ -46,6 +43,7 @@ const MAX_INTENTOS_LOGIN_DEFECTO = Number(process.env.LOGIN_RATE_LIMIT_MAX || 5)
 const VENTANA_LOGIN_MS_DEFECTO = Number(
   process.env.LOGIN_RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000,
 );
+const METODOS_MUTACION = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 function origenPermitido(req: Request): boolean {
   const hostEsperado = (req.get('host') || '').trim().toLowerCase();
@@ -77,6 +75,8 @@ function origenPermitido(req: Request): boolean {
 function esOperacionMutacion(queryText: string | undefined): boolean {
   if (!queryText) return false;
   return /\bmutation\b/i.test(queryText);
+}
+
 const verificarOrigen: RequestHandler = (req: Request, res: Response, next: NextFunction) => {
   if (!origenPermitido(req)) {
     res.status(403).json({ error: 'Origen de la petición no permitido (CSRF).' });
@@ -277,7 +277,6 @@ export async function crearApp(opciones: OpcionesApp = {}): Promise<express.Expr
   const uploadsDir = opciones.uploadsDir ?? config.uploadsDir;
 
   const app = express();
-  const esProduccion = process.env.NODE_ENV === 'production';
 
   const apolloServer = new ApolloServer<GraphqlContext>({
     typeDefs,
