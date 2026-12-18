@@ -18,47 +18,54 @@ function resolverPasswordInicial(envKey: string): string {
   if (typeof desdeEnv === 'string' && desdeEnv.length >= 8) {
     return desdeEnv;
   }
-  // Genera una clave aleatoria por ejecución si no se provee por entorno
-  // (evita tener contraseñas triviales fijas como "admin" o "cliente" en el código).
   return crypto.randomBytes(18).toString('base64url');
 }
 
-export const USUARIOS_INICIALES: UsuarioInicial[] = [
-  {
-    username: 'admin',
-    password: resolverPasswordInicial('SEED_ADMIN_PASSWORD'),
-    rol: 'admin',
-    nombre: 'Administración',
-  },
-  {
-    username: 'valentina',
-    password: resolverPasswordInicial('SEED_VALENTINA_PASSWORD'),
-    rol: 'admin',
-    nombre: 'Valentina',
-  },
-  {
-    username: 'barista',
-    password: resolverPasswordInicial('SEED_BARISTA_PASSWORD'),
-    rol: 'barista',
-    nombre: 'Barista',
-  },
-  {
-    username: 'mozo',
-    password: resolverPasswordInicial('SEED_MOZO_PASSWORD'),
-    rol: 'mozo',
-    nombre: 'Mozo de sala',
-  },
-  {
-    username: 'cliente',
-    password: resolverPasswordInicial('SEED_CLIENTE_PASSWORD'),
-    rol: 'cliente',
-    nombre: 'Cliente',
-  },
-];
+function obtenerUsuariosIniciales(): UsuarioInicial[] {
+  return [
+    {
+      username: 'admin',
+      password: resolverPasswordInicial('SEED_ADMIN_PASSWORD'),
+      rol: 'admin',
+      nombre: 'Administración',
+    },
+    {
+      username: 'valentina',
+      password: resolverPasswordInicial('SEED_VALENTINA_PASSWORD'),
+      rol: 'admin',
+      nombre: 'Valentina',
+    },
+    {
+      username: 'barista',
+      password: resolverPasswordInicial('SEED_BARISTA_PASSWORD'),
+      rol: 'barista',
+      nombre: 'Barista',
+    },
+    {
+      username: 'mozo',
+      password: resolverPasswordInicial('SEED_MOZO_PASSWORD'),
+      rol: 'mozo',
+      nombre: 'Mozo de sala',
+    },
+    {
+      username: 'cliente',
+      password: resolverPasswordInicial('SEED_CLIENTE_PASSWORD'),
+      rol: 'cliente',
+      nombre: 'Cliente',
+    },
+  ];
+}
+
+export const USUARIOS_INICIALES: UsuarioInicial[] = obtenerUsuariosIniciales();
+
+function exigirEntornoTest(): void {
+  if (process.env.NODE_ENV !== 'test') {
+    throw new Error('Operación permitida únicamente en NODE_ENV=test.');
+  }
+}
 
 export async function inicializarBase(): Promise<void> {
-  // --- Usuarios -------------------------------------------------------------
-  for (const usuario of USUARIOS_INICIALES) {
+  for (const usuario of obtenerUsuariosIniciales()) {
     const hash = await bcrypt.hash(usuario.password, SALT_ROUNDS);
     await db.query(
       `INSERT INTO usuarios (username, password, rol, nombre)
@@ -66,11 +73,10 @@ export async function inicializarBase(): Promise<void> {
        ON CONFLICT (username) DO UPDATE
          SET password = EXCLUDED.password
        WHERE usuarios.password NOT LIKE '$2%'`,
-      [usuario.username, hash, usuario.rol, usuario.nombre]
+      [usuario.username, hash, usuario.rol, usuario.nombre],
     );
   }
 
-  // --- Catálogo -------------------------------------------------------------
   for (const producto of CATALOGO) {
     await db.query(
       `INSERT INTO productos
@@ -86,7 +92,19 @@ export async function inicializarBase(): Promise<void> {
         producto.precio_base,
         producto.precio_por_gramo,
         producto.descripcion,
-      ]
+      ],
     );
   }
+}
+
+export async function resetear(): Promise<void> {
+  exigirEntornoTest();
+  await db.query(
+    'TRUNCATE TABLE pedido_items, pedidos, comentarios, productos, usuarios RESTART IDENTITY CASCADE',
+  );
+}
+
+export async function sembrar(): Promise<void> {
+  exigirEntornoTest();
+  await inicializarBase();
 }

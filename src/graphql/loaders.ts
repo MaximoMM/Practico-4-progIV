@@ -9,6 +9,7 @@ export interface VariedadRecord {
   nombre: string;
   descripcion: string;
 }
+import * as catalogoService from '../services/catalogo.service';
 
 export interface ProductoRecord {
   id: string;
@@ -85,6 +86,13 @@ function normalizarProducto(raw: unknown): ProductoRecord | null {
       : r.variedad
         ? { nombre: String(r.variedad), descripcion: '' }
         : null;
+
+  const disponible =
+    typeof obj.activo === 'boolean'
+      ? obj.activo
+      : typeof obj.disponible === 'boolean'
+        ? obj.disponible
+        : Boolean(obj.activo ?? obj.disponible);
 
   return {
     id: String(r.id),
