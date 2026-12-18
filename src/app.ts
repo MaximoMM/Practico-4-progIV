@@ -5,13 +5,19 @@ import express from 'express';
 import helmet from 'helmet';
 import { ApolloServer } from '@apollo/server';
 import { expressMiddleware } from '@apollo/server/express4';
-import { GraphQLError, type GraphQLFormattedError } from 'graphql';
+import { visit } from 'graphql';
 
 import config from './config';
 import { leerCookies } from './middleware/sesion';
 import { rutaNoEncontrada, manejadorErrores } from './middleware/errores';
 import { resolvers } from './graphql/resolvers';
 import { crearContexto, type GraphqlContext } from './graphql/contexto';
+import {
+  crearReglasSeguridad,
+  formatearErrorGraphql,
+  rechazarBatching,
+  validarDocumentoGraphql,
+} from './graphql/seguridad';
 
 const METODOS_MUTACION = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -42,46 +48,51 @@ function origenPermitido(req: express.Request): boolean {
     }
   }
 
-  // Si no se envía Origin ni Referer (por ejemplo en pruebas automatizadas o peticiones server-to-server),
-  // se deja pasar a la siguiente validación (token anti-CSRF).
   return true;
 }
 
-function sanitizarErrorGraphql(
-  formattedError: GraphQLFormattedError,
-  error: unknown
-): GraphQLFormattedError {
-  const rawCode = formattedError.extensions?.code;
-  const code = typeof rawCode === 'string' && rawCode.length > 0 ? rawCode : 'INTERNAL_SERVER_ERROR';
-
-  if (code === 'INTERNAL_SERVER_ERROR') {
-    console.error('Error interno en GraphQL:', error);
-    return new GraphQLError('Error interno del servidor', {
-      extensions: {
-        code: 'INTERNAL_SERVER_ERROR',
-      },
-    }).toJSON();
-  }
-
-  return new GraphQLError(formattedError.message, {
-    path: formattedError.path,
-    nodes: undefined,
-    source: undefined,
-    positions: undefined,
-    originalError: undefined,
-    extensions: {
-      code,
-    },
-  }).toJSON();
+function esOperacionMutacion(queryText: string | undefined): boolean {
+  if (!queryText) return false;
+  return /\bmutation\b/i.test(queryText);
 }
 
 export async function crearApp(): Promise<express.Express> {
   const app = express();
+  const esProduccion = process.env.NODE_ENV === 'production';
 
   const apolloServer = new ApolloServer<GraphqlContext>({
     typeDefs,
     resolvers,
-    formatError: sanitizarErrorGraphql,
+    csrfPrevention: true,
+    introspection: !esProduccion,
+    includeStacktraceInErrorResponses: !esProduccion,
+    validationRules: [...crearReglasSeguridad(esProduccion)],
+    formatError: formatearErrorGraphql,
+    plugins: [
+      {
+        async requestDidStart() {
+          return {
+            async didResolveOperation(requestContext) {
+              validarDocumentoGraphql(requestContext.document);
+
+              if (requestContext.request.http?.method?.toUpperCase() === 'GET') {
+                let tieneMutacion = false;
+                visit(requestContext.document, {
+                  OperationDefinition(node) {
+                    if (node.operation === 'mutation') {
+                      tieneMutacion = true;
+                    }
+                  },
+                });
+                if (tieneMutacion) {
+                  throw new Error('Las mutaciones no se permiten por GET');
+                }
+              }
+            },
+          };
+        },
+      },
+    ],
   });
 
   await apolloServer.start();
@@ -102,13 +113,9 @@ export async function crearApp(): Promise<express.Express> {
     })
   );
 
-  // Archivos subidos por el panel de administración.
   app.use('/uploads', express.static(config.uploadsDir));
-
-  // Sitio web estático
   app.use(express.static(path.join(__dirname, 'public')));
 
-  // --- Token anti-CSRF (Double-Submit Cookie) ---------------------------------
   app.get('/api/csrf-token', (req, res) => {
     const cookies = leerCookies(req);
     const token = cookies.csrf || crypto.randomBytes(24).toString('hex');
@@ -116,7 +123,7 @@ export async function crearApp(): Promise<express.Express> {
     res.cookie('csrf', token, {
       path: '/',
       httpOnly: false,
-      secure: process.env.NODE_ENV === 'production',
+      secure: esProduccion,
       sameSite: 'lax',
     });
 
@@ -146,15 +153,30 @@ export async function crearApp(): Promise<express.Express> {
     return next();
   });
 
-  // --- Healthcheck y utilidades REST conservadas ----------------------------
   app.get('/api/salud', (_req, res) => {
     res.json({ ok: true, servicio: 'cafeteria-origen', hora: new Date().toISOString() });
   });
 
-  // --- Endpoint GraphQL ------------------------------------------------------
+  app.get('/graphql', (req, res, next) => {
+    const queryParam = typeof req.query.query === 'string' ? req.query.query : undefined;
+    if (esOperacionMutacion(queryParam)) {
+      return res.status(405).json({
+        data: null,
+        errors: [
+          {
+            message: 'Las mutaciones GraphQL solo se aceptan mediante POST.',
+            extensions: { code: 'BAD_USER_INPUT' },
+          },
+        ],
+      });
+    }
+    return next();
+  });
+
   app.use(
     '/graphql',
     express.json({ limit: '100kb' }),
+    rechazarBatching,
     expressMiddleware(apolloServer, {
       context: crearContexto,
     })

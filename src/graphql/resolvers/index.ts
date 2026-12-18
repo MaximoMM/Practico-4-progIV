@@ -1,3 +1,19 @@
-import { baseResolvers } from './base.resolver';
+import { productoResolvers } from './producto.resolver';
+import { pedidoResolvers } from './pedido.resolver';
+import { usuarioYAdminResolvers } from './usuario-y-admin.resolver';
 
-export const resolvers = [baseResolvers];
+const baseResolvers = {
+  Query: {
+    saludGraphql: () => 'ok',
+    versionGraphql: () => '1.0.0',
+  },
+};
+
+export const resolvers = [
+  baseResolvers,
+  productoResolvers,
+  pedidoResolvers,
+  usuarioYAdminResolvers,
+];
+
+export default resolvers;

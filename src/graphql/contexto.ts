@@ -1,10 +1,12 @@
 import type { Request } from 'express';
 import { crearLoaders, type Loaders } from './loaders';
 
+export type RolSesion = 'ADMIN' | 'BARISTA' | 'MOZO' | 'CLIENTE';
+
 export interface UsuarioSesion {
-  id: number | string;
-  email: string;
-  rol: string;
+  id: string;
+  usuario: string;
+  rol: RolSesion;
 }
 
 export interface GraphqlContext {
@@ -14,13 +16,10 @@ export interface GraphqlContext {
 }
 
 export async function crearContexto({ req }: { req: Request }): Promise<GraphqlContext> {
-  // Reutiliza la sesión ya cargada por middleware/sesion.ts si existe
   const reqConUsuario = req as Request & { usuario?: UsuarioSesion | null };
-  const usuario = reqConUsuario.usuario ?? null;
-
   return {
     req,
-    usuario,
+    usuario: reqConUsuario.usuario ?? null,
     loaders: crearLoaders(),
   };
 }
