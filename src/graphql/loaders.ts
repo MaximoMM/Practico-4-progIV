@@ -9,7 +9,6 @@ export interface VariedadRecord {
   nombre: string;
   descripcion: string;
 }
-import * as catalogoService from '../services/catalogo.service';
 
 export interface ProductoRecord {
   id: string;
@@ -19,6 +18,7 @@ export interface ProductoRecord {
   gramosCafe: number | null;
   variedad: VariedadRecord | null;
   precio: number;
+  disponible: boolean;
 }
 
 export interface MesaRecord {
@@ -88,17 +88,19 @@ function normalizarProducto(raw: unknown): ProductoRecord | null {
         : null;
 
   const disponible =
-    typeof obj.activo === 'boolean'
-      ? obj.activo
-      : typeof obj.disponible === 'boolean'
-        ? obj.disponible
-        : Boolean(obj.activo ?? obj.disponible);
+    typeof r.activo === 'boolean'
+      ? r.activo
+      : typeof r.disponible === 'boolean'
+        ? r.disponible
+        : Boolean(r.activo ?? r.disponible);
+
+  const tamanioRaw = r.tamanio ?? r.tamano;
 
   return {
     id: String(r.id),
     tipo: normalizarTipoProducto(r.tipo),
     nombre: String(r.nombre ?? ''),
-    tamanio: r.tamanio === null || r.tamanio === undefined ? null : String(r.tamano ?? r.tamanio),
+    tamanio: tamanioRaw === null || tamanioRaw === undefined ? null : String(tamanioRaw),
     gramosCafe:
       r.gramosCafe === null || r.gramosCafe === undefined
         ? r.gramos === null || r.gramos === undefined
@@ -112,6 +114,7 @@ function normalizarProducto(raw: unknown): ProductoRecord | null {
         }
       : null,
     precio: Number(r.precio ?? 0),
+    disponible,
   };
 }
 
@@ -134,7 +137,7 @@ export function crearLoaders(): Loaders {
         uniqueIds.map(async (id) => {
           const fila = await catalogo.obtener!(id);
           return normalizarProducto(fila);
-        })
+        }),
       );
       for (const norm of resultados) {
         if (norm) mapa.set(norm.id, norm);
