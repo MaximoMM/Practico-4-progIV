@@ -11,6 +11,7 @@ import express, {
 import helmet from 'helmet';
 import { ApolloServer } from '@apollo/server';
 import { expressMiddleware } from '@apollo/server/express4';
+import { visit } from 'graphql';
 import { ApolloServerPluginLandingPageDisabled } from '@apollo/server/plugin/disabled';
 import { parse } from 'graphql';
 
@@ -21,12 +22,14 @@ import { crearRouterImagenes } from './imagenes';
 import { resolvers } from './graphql/resolvers';
 import { crearContexto, type GraphqlContext } from './graphql/contexto';
 import {
+  crearReglasSeguridad,
+  formatearErrorGraphql,
+  rechazarBatching,
+  validarDocumentoGraphql,
   LIMITE_BODY_BYTES,
   contarIntentosLogin,
   crearFormatError,
-  crearReglasSeguridad,
   evaluarSeguridadDocumento,
-  rechazarBatching,
 } from './graphql/seguridad';
 
 export interface OpcionesApp {
@@ -71,6 +74,9 @@ function origenPermitido(req: Request): boolean {
   return true;
 }
 
+function esOperacionMutacion(queryText: string | undefined): boolean {
+  if (!queryText) return false;
+  return /\bmutation\b/i.test(queryText);
 const verificarOrigen: RequestHandler = (req: Request, res: Response, next: NextFunction) => {
   if (!origenPermitido(req)) {
     res.status(403).json({ error: 'Origen de la petición no permitido (CSRF).' });
@@ -271,6 +277,7 @@ export async function crearApp(opciones: OpcionesApp = {}): Promise<express.Expr
   const uploadsDir = opciones.uploadsDir ?? config.uploadsDir;
 
   const app = express();
+  const esProduccion = process.env.NODE_ENV === 'production';
 
   const apolloServer = new ApolloServer<GraphqlContext>({
     typeDefs,
@@ -321,6 +328,29 @@ export async function crearApp(opciones: OpcionesApp = {}): Promise<express.Expr
     });
 
     res.json({ token, csrfToken: token });
+  });
+
+  app.use('/api', express.json({ limit: '100kb' }), (req, res, next) => {
+    if (!METODOS_MUTACION.has(req.method)) return next();
+
+    if (!origenPermitido(req)) {
+      return res.status(403).json({ error: 'Origen de la petición no permitido (CSRF).' });
+    }
+
+    if (req.path === '/auth/login') return next();
+
+    const cookies = leerCookies(req);
+    const tokenCookie = cookies.csrf;
+    const tokenEnviado =
+      req.get('x-csrf-token') ||
+      (req.body && typeof req.body._csrf === 'string' ? req.body._csrf : undefined) ||
+      (typeof req.query._csrf === 'string' ? req.query._csrf : undefined);
+
+    if (!tokenCookie || !tokenEnviado || tokenCookie !== tokenEnviado) {
+      return res.status(403).json({ error: 'Token anti-CSRF inválido o ausente.' });
+    }
+
+    return next();
   });
 
   app.get('/api/salud', (_req, res) => {
