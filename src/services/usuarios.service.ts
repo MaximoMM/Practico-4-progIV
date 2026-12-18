@@ -6,7 +6,6 @@ import type { Rol, Usuario } from '../tipos';
 export type UsuarioPublico = Omit<Usuario, 'password'>;
 
 const SALT_ROUNDS = 12;
-const COLUMNAS_PUBLICAS = 'id, username, rol, nombre';
 const ROLES_PERMITIDOS: readonly Rol[] = ['admin', 'barista', 'mozo', 'cliente'];
 const CAMPOS_ACTUALIZABLES = new Set<string>(['username', 'password', 'rol', 'nombre']);
 
@@ -37,7 +36,7 @@ export async function listar(): Promise<Usuario[]> {
 
 export async function listarPublicos(): Promise<UsuarioPublico[]> {
   const { rows } = await db.query<UsuarioPublico>(
-    `SELECT ${COLUMNAS_PUBLICAS} FROM usuarios ORDER BY id`,
+    'SELECT id, username, rol, nombre FROM usuarios ORDER BY id',
   );
   return rows;
 }
@@ -111,7 +110,7 @@ export async function cambiarRol(
   const rolValido = validarListaBlanca(rol, ROLES_PERMITIDOS, 'rol');
 
   const { rows } = await db.query<UsuarioPublico>(
-    `UPDATE usuarios SET rol = $1 WHERE id = $2 RETURNING ${COLUMNAS_PUBLICAS}`,
+    'UPDATE usuarios SET rol = $1 WHERE id = $2 RETURNING id, username, rol, nombre',
     [rolValido, idValido],
   );
   return rows[0] || null;
