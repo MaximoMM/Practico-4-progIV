@@ -1,7 +1,6 @@
 import {
   GraphQLError,
   Kind,
-  NoSchemaIntrospectionCustomRule,
   type ASTVisitor,
   type DocumentNode,
   type FragmentDefinitionNode,
@@ -41,6 +40,18 @@ export interface ConfiguracionSeguridad {
   readonly maxComplejidad?: number;
   readonly maxPagina?: number;
   readonly camposLista?: ReadonlySet<string>;
+}
+
+export interface OpcionesEvaluacionDocumento {
+  readonly esProduccion: boolean;
+  readonly nombreOperacion?: string | null;
+  readonly config?: ConfiguracionSeguridad;
+}
+
+export interface ResultadoSeguridadDocumento {
+  readonly status: number;
+  readonly code: CodigoErrorGraphQL;
+  readonly message: string;
 }
 
 export const LIMITE_BODY_BYTES = '100kb';
@@ -305,6 +316,8 @@ interface ContadorVisitas {
   excedido: boolean;
 }
 
+type BuscadorFragmento = (nombre: string) => FragmentDefinitionNode | null | undefined;
+
 function registrarVisita(contador: ContadorVisitas): boolean {
   contador.visitas += 1;
   if (contador.visitas > MAX_VISITAS_AST) {
@@ -314,85 +327,355 @@ function registrarVisita(contador: ContadorVisitas): boolean {
   return true;
 }
 
-export function limitarProfundidad(
-  maxProfundidad: number = LIMITE_PROFUNDIDAD_DEFECTO,
-): ValidationRule {
-  function calcularProfundidad(
-    selectionSet: SelectionSetNode,
-    profundidadActual: number,
-    context: ValidationContext,
-    fragmentosVistos: ReadonlySet<string>,
-    contador: ContadorVisitas,
-  ): number {
-    let maximo = profundidadActual;
+function obtenerOperacionesYFragmentos(
+  documento: DocumentNode,
+  nombreOperacion?: string | null,
+): {
+  fragmentos: Map<string, FragmentDefinitionNode>;
+  operaciones: OperationDefinitionNode[];
+} {
+  const fragmentos = new Map<string, FragmentDefinitionNode>();
+  const operaciones: OperationDefinitionNode[] = [];
 
-    for (const seleccion of selectionSet.selections) {
-      if (!registrarVisita(contador)) {
-        return maxProfundidad + 1;
-      }
-
-      if (seleccion.kind === Kind.FIELD) {
-        if (!seleccion.selectionSet) {
-          continue;
-        }
-        const profundidadRama = calcularProfundidad(
-          seleccion.selectionSet,
-          profundidadActual + 1,
-          context,
-          fragmentosVistos,
-          contador,
-        );
-        if (profundidadRama > maximo) {
-          maximo = profundidadRama;
-        }
-        if (maximo > maxProfundidad) {
-          return maximo;
-        }
-      } else if (seleccion.kind === Kind.INLINE_FRAGMENT) {
-        const profundidadRama = calcularProfundidad(
-          seleccion.selectionSet,
-          profundidadActual,
-          context,
-          fragmentosVistos,
-          contador,
-        );
-        if (profundidadRama > maximo) {
-          maximo = profundidadRama;
-        }
-      } else if (seleccion.kind === Kind.FRAGMENT_SPREAD) {
-        const nombreFragmento = seleccion.name.value;
-        if (fragmentosVistos.has(nombreFragmento)) {
-          continue;
-        }
-        const fragmento = context.getFragment(nombreFragmento);
-        if (!fragmento) {
-          continue;
-        }
-        const siguientesVistos = new Set<string>(fragmentosVistos);
-        siguientesVistos.add(nombreFragmento);
-        const profundidadRama = calcularProfundidad(
-          fragmento.selectionSet,
-          profundidadActual,
-          context,
-          siguientesVistos,
-          contador,
-        );
-        if (profundidadRama > maximo) {
-          maximo = profundidadRama;
-        }
+  for (const definicion of documento.definitions) {
+    if (definicion.kind === Kind.FRAGMENT_DEFINITION) {
+      fragmentos.set(definicion.name.value, definicion);
+    } else if (definicion.kind === Kind.OPERATION_DEFINITION) {
+      if (!nombreOperacion || definicion.name?.value === nombreOperacion) {
+        operaciones.push(definicion);
       }
     }
-
-    return maximo;
   }
 
+  return { fragmentos, operaciones };
+}
+
+function detectarIntrospeccion(
+  selectionSet: SelectionSetNode,
+  obtenerFragmento: BuscadorFragmento,
+  fragmentosVistos: ReadonlySet<string>,
+  contador: ContadorVisitas,
+): boolean {
+  for (const seleccion of selectionSet.selections) {
+    if (!registrarVisita(contador)) {
+      return true;
+    }
+
+    if (seleccion.kind === Kind.FIELD) {
+      if (seleccion.name.value === '__schema' || seleccion.name.value === '__type') {
+        return true;
+      }
+      if (
+        seleccion.selectionSet &&
+        detectarIntrospeccion(
+          seleccion.selectionSet,
+          obtenerFragmento,
+          fragmentosVistos,
+          contador,
+        )
+      ) {
+        return true;
+      }
+    } else if (seleccion.kind === Kind.INLINE_FRAGMENT) {
+      if (
+        detectarIntrospeccion(
+          seleccion.selectionSet,
+          obtenerFragmento,
+          fragmentosVistos,
+          contador,
+        )
+      ) {
+        return true;
+      }
+    } else if (seleccion.kind === Kind.FRAGMENT_SPREAD) {
+      const nombreFragmento = seleccion.name.value;
+      if (fragmentosVistos.has(nombreFragmento)) {
+        continue;
+      }
+      const fragmento = obtenerFragmento(nombreFragmento);
+      if (!fragmento) {
+        continue;
+      }
+      const siguientesVistos = new Set<string>(fragmentosVistos);
+      siguientesVistos.add(nombreFragmento);
+      if (
+        detectarIntrospeccion(
+          fragmento.selectionSet,
+          obtenerFragmento,
+          siguientesVistos,
+          contador,
+        )
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function calcularProfundidadSeleccion(
+  selectionSet: SelectionSetNode,
+  profundidadActual: number,
+  maxProfundidad: number,
+  obtenerFragmento: BuscadorFragmento,
+  fragmentosVistos: ReadonlySet<string>,
+  contador: ContadorVisitas,
+): number {
+  let maximo = profundidadActual;
+
+  for (const seleccion of selectionSet.selections) {
+    if (!registrarVisita(contador)) {
+      return maxProfundidad + 1;
+    }
+
+    if (seleccion.kind === Kind.FIELD) {
+      if (!seleccion.selectionSet) {
+        continue;
+      }
+      const profundidadRama = calcularProfundidadSeleccion(
+        seleccion.selectionSet,
+        profundidadActual + 1,
+        maxProfundidad,
+        obtenerFragmento,
+        fragmentosVistos,
+        contador,
+      );
+      if (profundidadRama > maximo) {
+        maximo = profundidadRama;
+      }
+      if (maximo > maxProfundidad) {
+        return maximo;
+      }
+    } else if (seleccion.kind === Kind.INLINE_FRAGMENT) {
+      const profundidadRama = calcularProfundidadSeleccion(
+        seleccion.selectionSet,
+        profundidadActual,
+        maxProfundidad,
+        obtenerFragmento,
+        fragmentosVistos,
+        contador,
+      );
+      if (profundidadRama > maximo) {
+        maximo = profundidadRama;
+      }
+    } else if (seleccion.kind === Kind.FRAGMENT_SPREAD) {
+      const nombreFragmento = seleccion.name.value;
+      if (fragmentosVistos.has(nombreFragmento)) {
+        continue;
+      }
+      const fragmento = obtenerFragmento(nombreFragmento);
+      if (!fragmento) {
+        continue;
+      }
+      const siguientesVistos = new Set<string>(fragmentosVistos);
+      siguientesVistos.add(nombreFragmento);
+      const profundidadRama = calcularProfundidadSeleccion(
+        fragmento.selectionSet,
+        profundidadActual,
+        maxProfundidad,
+        obtenerFragmento,
+        siguientesVistos,
+        contador,
+      );
+      if (profundidadRama > maximo) {
+        maximo = profundidadRama;
+      }
+    }
+  }
+
+  return maximo;
+}
+
+function contarAliasSeleccion(
+  selectionSet: SelectionSetNode,
+  maxAlias: number,
+  obtenerFragmento: BuscadorFragmento,
+  fragmentosVistos: ReadonlySet<string>,
+  estado: { alias: number; visitas: number; excedido: boolean },
+): void {
+  for (const seleccion of selectionSet.selections) {
+    if (!registrarVisita(estado)) {
+      return;
+    }
+
+    if (seleccion.kind === Kind.FIELD) {
+      if (seleccion.alias !== undefined) {
+        estado.alias += 1;
+        if (estado.alias > maxAlias) {
+          estado.excedido = true;
+          return;
+        }
+      }
+      if (seleccion.selectionSet) {
+        contarAliasSeleccion(
+          seleccion.selectionSet,
+          maxAlias,
+          obtenerFragmento,
+          fragmentosVistos,
+          estado,
+        );
+      }
+    } else if (seleccion.kind === Kind.INLINE_FRAGMENT) {
+      contarAliasSeleccion(
+        seleccion.selectionSet,
+        maxAlias,
+        obtenerFragmento,
+        fragmentosVistos,
+        estado,
+      );
+    } else if (seleccion.kind === Kind.FRAGMENT_SPREAD) {
+      const nombreFragmento = seleccion.name.value;
+      if (fragmentosVistos.has(nombreFragmento)) {
+        continue;
+      }
+      const fragmento = obtenerFragmento(nombreFragmento);
+      if (!fragmento) {
+        continue;
+      }
+      const siguientesVistos = new Set<string>(fragmentosVistos);
+      siguientesVistos.add(nombreFragmento);
+      contarAliasSeleccion(
+        fragmento.selectionSet,
+        maxAlias,
+        obtenerFragmento,
+        siguientesVistos,
+        estado,
+      );
+    }
+
+    if (estado.excedido) {
+      return;
+    }
+  }
+}
+
+function calcularCostoSeleccion(
+  selectionSet: SelectionSetNode,
+  maxComplejidad: number,
+  camposLista: ReadonlySet<string>,
+  maxPagina: number,
+  obtenerFragmento: BuscadorFragmento,
+  fragmentosVistos: ReadonlySet<string>,
+  contador: ContadorVisitas,
+  estadoPagina: { invalida: boolean },
+): number {
+  let total = 0;
+
+  for (const seleccion of selectionSet.selections) {
+    if (!registrarVisita(contador)) {
+      return maxComplejidad + 1;
+    }
+
+    if (seleccion.kind === Kind.FIELD) {
+      if (seleccion.arguments) {
+        for (const arg of seleccion.arguments) {
+          if (
+            NOMBRES_ARG_PAGINACION.has(arg.name.value) &&
+            arg.value.kind === Kind.INT
+          ) {
+            const valor = Number.parseInt(arg.value.value, 10);
+            if (!Number.isFinite(valor) || valor < 1 || valor > maxPagina) {
+              estadoPagina.invalida = true;
+            }
+          }
+        }
+      }
+
+      const costoHijos = seleccion.selectionSet
+        ? calcularCostoSeleccion(
+            seleccion.selectionSet,
+            maxComplejidad,
+            camposLista,
+            maxPagina,
+            obtenerFragmento,
+            fragmentosVistos,
+            contador,
+            estadoPagina,
+          )
+        : 0;
+
+      if (camposLista.has(seleccion.name.value)) {
+        total += COSTO_BASE_LISTA + costoHijos * MULTIPLICADOR_LISTA;
+      } else {
+        total += 1 + costoHijos;
+      }
+    } else if (seleccion.kind === Kind.INLINE_FRAGMENT) {
+      total += calcularCostoSeleccion(
+        seleccion.selectionSet,
+        maxComplejidad,
+        camposLista,
+        maxPagina,
+        obtenerFragmento,
+        fragmentosVistos,
+        contador,
+        estadoPagina,
+      );
+    } else if (seleccion.kind === Kind.FRAGMENT_SPREAD) {
+      const nombreFragmento = seleccion.name.value;
+      if (fragmentosVistos.has(nombreFragmento)) {
+        continue;
+      }
+      const fragmento = obtenerFragmento(nombreFragmento);
+      if (!fragmento) {
+        continue;
+      }
+      const siguientesVistos = new Set<string>(fragmentosVistos);
+      siguientesVistos.add(nombreFragmento);
+      total += calcularCostoSeleccion(
+        fragmento.selectionSet,
+        maxComplejidad,
+        camposLista,
+        maxPagina,
+        obtenerFragmento,
+        siguientesVistos,
+        contador,
+        estadoPagina,
+      );
+    }
+
+    if (total > maxComplejidad) {
+      return total;
+    }
+  }
+
+  return total;
+}
+
+export function bloquearIntrospeccion(): ValidationRule {
   return (context: ValidationContext): ASTVisitor => ({
     OperationDefinition(operacion: OperationDefinitionNode): void {
       const contador: ContadorVisitas = { visitas: 0, excedido: false };
-      const profundidad = calcularProfundidad(
+      const tieneIntrospeccion = detectarIntrospeccion(
+        operacion.selectionSet,
+        (nombre) => context.getFragment(nombre),
+        new Set<string>(),
+        contador,
+      );
+
+      if (tieneIntrospeccion) {
+        context.reportError(
+          new GraphQLError('La consulta no es válida', {
+            nodes: operacion,
+            extensions: { code: 'BAD_USER_INPUT' },
+          }),
+        );
+      }
+    },
+  });
+}
+
+export function limitarProfundidad(
+  maxProfundidad: number = LIMITE_PROFUNDIDAD_DEFECTO,
+): ValidationRule {
+  return (context: ValidationContext): ASTVisitor => ({
+    OperationDefinition(operacion: OperationDefinitionNode): void {
+      const contador: ContadorVisitas = { visitas: 0, excedido: false };
+      const profundidad = calcularProfundidadSeleccion(
         operacion.selectionSet,
         0,
-        context,
+        maxProfundidad,
+        (nombre) => context.getFragment(nombre),
         new Set<string>(),
         contador,
       );
@@ -413,54 +696,16 @@ export function limitarProfundidad(
 }
 
 export function limitarAlias(maxAlias: number = LIMITE_ALIAS_DEFECTO): ValidationRule {
-  function contarAlias(
-    selectionSet: SelectionSetNode,
-    context: ValidationContext,
-    fragmentosVistos: ReadonlySet<string>,
-    estado: { alias: number; visitas: number; excedido: boolean },
-  ): void {
-    for (const seleccion of selectionSet.selections) {
-      if (!registrarVisita(estado)) {
-        return;
-      }
-
-      if (seleccion.kind === Kind.FIELD) {
-        if (seleccion.alias !== undefined) {
-          estado.alias += 1;
-          if (estado.alias > maxAlias) {
-            estado.excedido = true;
-            return;
-          }
-        }
-        if (seleccion.selectionSet) {
-          contarAlias(seleccion.selectionSet, context, fragmentosVistos, estado);
-        }
-      } else if (seleccion.kind === Kind.INLINE_FRAGMENT) {
-        contarAlias(seleccion.selectionSet, context, fragmentosVistos, estado);
-      } else if (seleccion.kind === Kind.FRAGMENT_SPREAD) {
-        const nombreFragmento = seleccion.name.value;
-        if (fragmentosVistos.has(nombreFragmento)) {
-          continue;
-        }
-        const fragmento = context.getFragment(nombreFragmento);
-        if (!fragmento) {
-          continue;
-        }
-        const siguientesVistos = new Set<string>(fragmentosVistos);
-        siguientesVistos.add(nombreFragmento);
-        contarAlias(fragmento.selectionSet, context, siguientesVistos, estado);
-      }
-
-      if (estado.excedido) {
-        return;
-      }
-    }
-  }
-
   return (context: ValidationContext): ASTVisitor => ({
     OperationDefinition(operacion: OperationDefinitionNode): void {
       const estado = { alias: 0, visitas: 0, excedido: false };
-      contarAlias(operacion.selectionSet, context, new Set<string>(), estado);
+      contarAliasSeleccion(
+        operacion.selectionSet,
+        maxAlias,
+        (nombre) => context.getFragment(nombre),
+        new Set<string>(),
+        estado,
+      );
 
       if (estado.excedido || estado.alias > maxAlias) {
         context.reportError(
@@ -482,98 +727,23 @@ export function limitarComplejidad(
   camposLista: ReadonlySet<string> = CAMPOS_LISTA_DEFECTO,
   maxPagina: number = LIMITE_PAGINA_DEFECTO,
 ): ValidationRule {
-  function calcularCosto(
-    selectionSet: SelectionSetNode,
-    context: ValidationContext,
-    fragmentosVistos: ReadonlySet<string>,
-    contador: ContadorVisitas,
-    reportarPaginaInvalida: () => void,
-    estadoPagina: { reportado: boolean },
-  ): number {
-    let total = 0;
-
-    for (const seleccion of selectionSet.selections) {
-      if (!registrarVisita(contador)) {
-        return maxComplejidad + 1;
-      }
-
-      if (seleccion.kind === Kind.FIELD) {
-        if (seleccion.arguments) {
-          for (const arg of seleccion.arguments) {
-            if (
-              NOMBRES_ARG_PAGINACION.has(arg.name.value) &&
-              arg.value.kind === Kind.INT
-            ) {
-              const valor = Number.parseInt(arg.value.value, 10);
-              if (!Number.isFinite(valor) || valor < 1 || valor > maxPagina) {
-                if (!estadoPagina.reportado) {
-                  estadoPagina.reportado = true;
-                  reportarPaginaInvalida();
-                }
-              }
-            }
-          }
-        }
-
-        const costoHijos = seleccion.selectionSet
-          ? calcularCosto(
-              seleccion.selectionSet,
-              context,
-              fragmentosVistos,
-              contador,
-              reportarPaginaInvalida,
-              estadoPagina,
-            )
-          : 0;
-
-        if (camposLista.has(seleccion.name.value)) {
-          total += COSTO_BASE_LISTA + costoHijos * MULTIPLICADOR_LISTA;
-        } else {
-          total += 1 + costoHijos;
-        }
-      } else if (seleccion.kind === Kind.INLINE_FRAGMENT) {
-        total += calcularCosto(
-          seleccion.selectionSet,
-          context,
-          fragmentosVistos,
-          contador,
-          reportarPaginaInvalida,
-          estadoPagina,
-        );
-      } else if (seleccion.kind === Kind.FRAGMENT_SPREAD) {
-        const nombreFragmento = seleccion.name.value;
-        if (fragmentosVistos.has(nombreFragmento)) {
-          continue;
-        }
-        const fragmento = context.getFragment(nombreFragmento);
-        if (!fragmento) {
-          continue;
-        }
-        const siguientesVistos = new Set<string>(fragmentosVistos);
-        siguientesVistos.add(nombreFragmento);
-        total += calcularCosto(
-          fragmento.selectionSet,
-          context,
-          siguientesVistos,
-          contador,
-          reportarPaginaInvalida,
-          estadoPagina,
-        );
-      }
-
-      if (total > maxComplejidad) {
-        return total;
-      }
-    }
-
-    return total;
-  }
-
   return (context: ValidationContext): ASTVisitor => ({
     OperationDefinition(operacion: OperationDefinitionNode): void {
       const contador: ContadorVisitas = { visitas: 0, excedido: false };
-      const estadoPagina = { reportado: false };
-      const reportarPaginaInvalida = (): void => {
+      const estadoPagina = { invalida: false };
+
+      const costo = calcularCostoSeleccion(
+        operacion.selectionSet,
+        maxComplejidad,
+        camposLista,
+        maxPagina,
+        (nombre) => context.getFragment(nombre),
+        new Set<string>(),
+        contador,
+        estadoPagina,
+      );
+
+      if (estadoPagina.invalida) {
         context.reportError(
           new GraphQLError(
             `El límite de paginación debe estar entre 1 y ${maxPagina}`,
@@ -583,16 +753,7 @@ export function limitarComplejidad(
             },
           ),
         );
-      };
-
-      const costo = calcularCosto(
-        operacion.selectionSet,
-        context,
-        new Set<string>(),
-        contador,
-        reportarPaginaInvalida,
-        estadoPagina,
-      );
+      }
 
       if (contador.excedido || costo > maxComplejidad) {
         context.reportError(
@@ -609,22 +770,114 @@ export function limitarComplejidad(
   });
 }
 
+export function evaluarSeguridadDocumento(
+  documento: DocumentNode,
+  opciones: OpcionesEvaluacionDocumento,
+): ResultadoSeguridadDocumento | null {
+  const config = opciones.config ?? {};
+  const maxProfundidad = config.maxProfundidad ?? LIMITE_PROFUNDIDAD_DEFECTO;
+  const maxAlias = config.maxAlias ?? LIMITE_ALIAS_DEFECTO;
+  const maxComplejidad = config.maxComplejidad ?? LIMITE_COMPLEJIDAD_DEFECTO;
+  const maxPagina = config.maxPagina ?? LIMITE_PAGINA_DEFECTO;
+  const camposLista = config.camposLista ?? CAMPOS_LISTA_DEFECTO;
+
+  const { fragmentos, operaciones } = obtenerOperacionesYFragmentos(
+    documento,
+    opciones.nombreOperacion,
+  );
+  const obtenerFragmento: BuscadorFragmento = (nombre) => fragmentos.get(nombre);
+
+  for (const operacion of operaciones) {
+    if (opciones.esProduccion) {
+      const contadorIntro: ContadorVisitas = { visitas: 0, excedido: false };
+      if (
+        detectarIntrospeccion(
+          operacion.selectionSet,
+          obtenerFragmento,
+          new Set<string>(),
+          contadorIntro,
+        )
+      ) {
+        return {
+          status: 400,
+          code: 'BAD_USER_INPUT',
+          message: 'La consulta no es válida',
+        };
+      }
+    }
+
+    const estadoAlias = { alias: 0, visitas: 0, excedido: false };
+    contarAliasSeleccion(
+      operacion.selectionSet,
+      maxAlias,
+      obtenerFragmento,
+      new Set<string>(),
+      estadoAlias,
+    );
+    if (estadoAlias.excedido || estadoAlias.alias > maxAlias) {
+      return {
+        status: 429,
+        code: 'TOO_MANY_REQUESTS',
+        message: `La consulta supera el máximo de alias permitidos (${maxAlias})`,
+      };
+    }
+
+    const contadorProf: ContadorVisitas = { visitas: 0, excedido: false };
+    const profundidad = calcularProfundidadSeleccion(
+      operacion.selectionSet,
+      0,
+      maxProfundidad,
+      obtenerFragmento,
+      new Set<string>(),
+      contadorProf,
+    );
+    if (contadorProf.excedido || profundidad > maxProfundidad) {
+      return {
+        status: 429,
+        code: 'TOO_MANY_REQUESTS',
+        message: `La consulta supera la profundidad máxima permitida (${maxProfundidad})`,
+      };
+    }
+
+    const contadorCosto: ContadorVisitas = { visitas: 0, excedido: false };
+    const estadoPagina = { invalida: false };
+    const costo = calcularCostoSeleccion(
+      operacion.selectionSet,
+      maxComplejidad,
+      camposLista,
+      maxPagina,
+      obtenerFragmento,
+      new Set<string>(),
+      contadorCosto,
+      estadoPagina,
+    );
+    if (estadoPagina.invalida) {
+      return {
+        status: 400,
+        code: 'BAD_USER_INPUT',
+        message: `El límite de paginación debe estar entre 1 y ${maxPagina}`,
+      };
+    }
+    if (contadorCosto.excedido || costo > maxComplejidad) {
+      return {
+        status: 429,
+        code: 'TOO_MANY_REQUESTS',
+        message: `La consulta supera el costo máximo permitido (${maxComplejidad})`,
+      };
+    }
+  }
+
+  return null;
+}
+
 export function contarIntentosLogin(
   documento: DocumentNode,
   nombreOperacion?: string | null,
 ): number {
-  const fragmentos = new Map<string, FragmentDefinitionNode>();
-  const operaciones: OperationDefinitionNode[] = [];
-
-  for (const definicion of documento.definitions) {
-    if (definicion.kind === Kind.FRAGMENT_DEFINITION) {
-      fragmentos.set(definicion.name.value, definicion);
-    } else if (definicion.kind === Kind.OPERATION_DEFINITION) {
-      if (!nombreOperacion || definicion.name?.value === nombreOperacion) {
-        operaciones.push(definicion);
-      }
-    }
-  }
+  const { fragmentos, operaciones } = obtenerOperacionesYFragmentos(
+    documento,
+    nombreOperacion,
+  );
 
   const contador: ContadorVisitas = { visitas: 0, excedido: false };
   let intentos = 0;
@@ -703,10 +956,24 @@ export function crearReglasSeguridad(
   ];
 
   if (esProduccion) {
-    reglas.push(NoSchemaIntrospectionCustomRule);
+    reglas.push(bloquearIntrospeccion());
   }
 
   return reglas;
+}
+
+function detectarCodigoLimitePropio(mensaje: string): CodigoErrorGraphQL | null {
+  if (
+    mensaje.startsWith('La consulta supera la profundidad máxima permitida (') ||
+    mensaje.startsWith('La consulta supera el máximo de alias permitidos (') ||
+    mensaje.startsWith('La consulta supera el costo máximo permitido (')
+  ) {
+    return 'TOO_MANY_REQUESTS';
+  }
+  if (mensaje.startsWith('El límite de paginación debe estar entre 1 y ')) {
+    return 'BAD_USER_INPUT';
+  }
+  return null;
 }
 
 export function crearFormatError(
@@ -717,6 +984,15 @@ export function crearFormatError(
     formattedError: GraphQLFormattedError,
     error: unknown,
   ): GraphQLFormattedError => {
+    const codigoLimite = detectarCodigoLimitePropio(formattedError.message);
+    if (codigoLimite) {
+      return {
+        message: formattedError.message,
+        ...(formattedError.path ? { path: formattedError.path } : {}),
+        extensions: { code: codigoLimite },
+      };
+    }
+
     const codigoOriginal =
       typeof formattedError.extensions?.code === 'string'
         ? formattedError.extensions.code
