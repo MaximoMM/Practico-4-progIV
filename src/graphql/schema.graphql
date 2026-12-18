@@ -93,8 +93,6 @@ input NuevoPedidoInput {
 }
 
 type Query {
-  saludGraphql: String!
-  versionGraphql: String!
   productos(filtro: FiltroProductos): [Producto!]!
   producto(id: ID!): Producto
   pedido(id: ID!): Pedido
@@ -104,6 +102,7 @@ type Query {
   usuarios: [Usuario!]!
   yo: Usuario
 }
+
 type Mutation {
   login(usuario: String!, contrasena: String!): Usuario!
   logout: Boolean!

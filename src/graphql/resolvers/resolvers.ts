@@ -2,8 +2,6 @@ import type { GraphqlContext } from '../contexto';
 
 export const resolvers = {
   Query: {
-    saludGraphql: () => 'ok',
-    versionGraphql: () => '1.0.0',
     productos: () => [],
     producto: async (_parent: unknown, args: { id: string }, ctx: GraphqlContext) => {
       return ctx.loaders.productoPorId.load(String(args.id));

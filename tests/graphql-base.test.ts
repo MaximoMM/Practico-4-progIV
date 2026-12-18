@@ -38,22 +38,24 @@ describe('Prueba integral de GraphQL base', () => {
     vi.clearAllMocks();
   });
 
-  it('responde 200 y saludGraphql = "ok" en POST /graphql', async () => {
+  it('responde 200 y yo = null sin sesión en POST /graphql', async () => {
     const app = await crearApp();
 
     const res = await request(app)
       .post('/graphql')
       .send({
         query: `
-          query Salud {
-            saludGraphql
+          query Yo {
+            yo {
+              id
+            }
           }
         `,
       });
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body.errors).toBeUndefined();
-    expect(res.body.data).toEqual({ saludGraphql: 'ok' });
+    expect(res.body.data).toEqual({ yo: null });
   });
 
   it('devuelve un error controlado si se consulta un campo inexistente', async () => {
@@ -88,21 +90,24 @@ describe('Prueba integral de GraphQL base', () => {
     expect(p2).toBeDefined();
   });
 
-  it('devuelve versionGraphql = "1.0.0" en POST /graphql', async () => {
+  it('responde 200 y devuelve lista de productos en POST /graphql', async () => {
     const app = await crearApp();
 
     const res = await request(app)
       .post('/graphql')
       .send({
         query: `
-          query Version {
-            versionGraphql
+          query Productos {
+            productos {
+              id
+              nombre
+            }
           }
         `,
       });
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body.errors).toBeUndefined();
-    expect(res.body.data).toEqual({ versionGraphql: '1.0.0' });
+    expect(res.body.data).toEqual({ productos: [] });
   });
 });

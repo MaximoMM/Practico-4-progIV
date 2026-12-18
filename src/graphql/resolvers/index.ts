@@ -4,8 +4,6 @@ import { usuarioYAdminResolvers } from './usuario-y-admin.resolver';
 
 const baseResolvers = {
   Query: {
-    saludGraphql: () => 'ok',
-    versionGraphql: () => '1.0.0',
   },
 };
 
