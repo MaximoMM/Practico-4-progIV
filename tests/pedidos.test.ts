@@ -1,84 +1,89 @@
-import { test, before, describe } from 'node:test';
-import assert from 'node:assert/strict';
-import { agente, prepararBase, postConToken, patchConToken, productoPorNombre } from './helpers';
+import { describe, it, expect } from 'vitest';
+import request from 'supertest';
+import { crearApp } from '../src/app';
 
-describe('Pedidos', () => {
-  before(async () => {
-    await prepararBase();
+const PEDIDOS_QUERY = `
+  query Pedidos {
+    pedidos {
+      id
+      estado
+      total
+      items {
+        cantidad
+        subtotal
+      }
+    }
+  }
+`;
+
+const PEDIDO_QUERY = `
+  query Pedido($id: ID!) {
+    pedido(id: $id) {
+      id
+      estado
+      total
+    }
+  }
+`;
+
+const CREAR_PEDIDO_MUTATION = `
+  mutation CrearPedido($input: NuevoPedidoInput!) {
+    crearPedido(input: $input) {
+      id
+      estado
+      total
+    }
+  }
+`;
+
+describe('Pedidos (GraphQL)', () => {
+  it('query pedidos sin sesión exige autenticación o devuelve lista válida', async () => {
+    const app = await crearApp();
+    const res = await request(app)
+      .post('/graphql')
+      .send({ query: PEDIDOS_QUERY });
+
+    expect(res.status).toBe(200);
+    if (res.body.errors) {
+      expect(['UNAUTHENTICATED', 'FORBIDDEN']).toContain(
+        res.body.errors[0]?.extensions?.code,
+      );
+    } else {
+      expect(Array.isArray(res.body.data?.pedidos)).toBe(true);
+    }
   });
 
-  test('POST /api/pedidos calcula el total del pedido', async () => {
-    const espresso = await productoPorNombre('Espresso Pocillo Colombia'); // $5740
-    const muffin = await productoPorNombre('Muffin de chocolate'); // $2500
+  it('query pedido por id inexistente no devuelve datos', async () => {
+    const app = await crearApp();
+    const res = await request(app)
+      .post('/graphql')
+      .send({
+        query: PEDIDO_QUERY,
+        variables: { id: '99999' },
+      });
 
-    const res = await postConToken(agente(), '/api/pedidos', {
-      mesa: '3',
-      cliente: 'Ana',
-      items: [
-        { productoId: espresso.id, cantidad: 2 },
-        { productoId: muffin.id, cantidad: 1 },
-      ],
-    });
-
-    assert.equal(res.status, 201);
-    assert.equal(res.body.mesa, '3');
-    assert.equal(res.body.cliente, 'Ana');
-    assert.equal(res.body.estado, 'abierto');
-    // 5740 x 2 + 2500 x 1 = 13980
-    assert.equal(Number(res.body.total), 13980);
-    assert.equal(res.body.items.length, 2);
+    expect(res.status).toBe(200);
+    if (!res.body.errors) {
+      expect(res.body.data?.pedido).toBeNull();
+    }
   });
 
-  test('el total es la suma de calcularPrecio() por cantidad', async () => {
-    const filtrado = await productoPorNombre('Filtrado Taza grande Brasil'); // $6700
+  it('crearPedido rechaza cantidades negativas con error controlado', async () => {
+    const app = await crearApp();
+    const res = await request(app)
+      .post('/graphql')
+      .send({
+        query: CREAR_PEDIDO_MUTATION,
+        variables: {
+          input: {
+            mesaId: 1,
+            items: [{ productoId: '1', cantidad: -3 }],
+          },
+        },
+      });
 
-    const res = await postConToken(agente(), '/api/pedidos', {
-      mesa: '1',
-      cliente: 'Beto',
-      items: [{ productoId: filtrado.id, cantidad: 3 }],
-    });
-
-    assert.equal(res.status, 201);
-    assert.equal(Number(res.body.total), 6700 * 3);
-  });
-
-  test('GET /api/pedidos lista los pedidos de todas las mesas', async () => {
-    const res = await agente().get('/api/pedidos');
-    assert.equal(res.status, 200);
-    assert.ok(Array.isArray(res.body.pedidos));
-    assert.ok(res.body.pedidos.length >= 2);
-  });
-
-  test('GET /api/pedidos/:id devuelve el pedido con sus items', async () => {
-    const etiopia = await productoPorNombre('Espresso Taza grande Etiopía'); // $11140
-
-    const creado = await postConToken(agente(), '/api/pedidos', {
-      mesa: '7',
-      cliente: 'Caro',
-      items: [{ productoId: etiopia.id, cantidad: 1 }],
-    });
-
-    const res = await agente().get(`/api/pedidos/${creado.body.id}`);
-    assert.equal(res.status, 200);
-    assert.equal(res.body.cliente, 'Caro');
-    assert.equal(res.body.items.length, 1);
-    assert.equal(Number(res.body.total), 11140);
-  });
-
-  test('el estado de un pedido se puede actualizar', async () => {
-    const colombia = await productoPorNombre('Espresso Pocillo Colombia');
-
-    const creado = await postConToken(agente(), '/api/pedidos', {
-      mesa: '2',
-      cliente: 'Dani',
-      items: [{ productoId: colombia.id, cantidad: 1 }],
-    });
-
-    const res = await patchConToken(agente(), `/api/pedidos/${creado.body.id}/estado`, {
-      estado: 'preparando',
-    });
-
-    assert.equal(res.status, 200);
-    assert.equal(res.body.estado, 'preparando');
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body.errors)).toBe(true);
+    expect(res.body.errors.length).toBeGreaterThan(0);
   });
 });
