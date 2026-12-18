@@ -29,10 +29,6 @@ const pedidosService = resolverServicio<ServicioPedidos>(
 
 export const baseResolvers = {
   Query: {
-    saludGraphql: (): string => 'ok',
-
-    versionGraphql: (): string => '1.0.0',
-
     productos: async (
       _parent: unknown,
       args: { disponible?: boolean }

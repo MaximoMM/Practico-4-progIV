@@ -27,8 +27,6 @@ type Usuario {
 }
 
 type Query {
-  saludGraphql: String!
-  versionGraphql: String!
   productos(disponible: Boolean): [Producto!]!
   producto(id: ID!): Producto
   pedido(id: ID!): Pedido
