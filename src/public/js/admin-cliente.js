@@ -5,16 +5,16 @@ export const OPERACIONES_ADMIN = {
     query Yo {
       yo {
         id
-        email
+        usuario
         rol
       }
     }
   `,
   login: `
-    mutation Login($email: String!, $password: String!) {
-      login(email: $email, password: $password) {
+    mutation Login($usuario: String!, $contrasena: String!) {
+      login(usuario: $usuario, contrasena: $contrasena) {
         id
-        email
+        usuario
         rol
       }
     }
@@ -28,32 +28,32 @@ export const OPERACIONES_ADMIN = {
     query Usuarios {
       usuarios {
         id
-        email
+        usuario
         rol
       }
     }
   `,
   cambiarRol: `
-    mutation CambiarRol($usuarioId: ID!, $rol: RolUsuario!) {
+    mutation CambiarRol($usuarioId: ID!, $rol: Rol!) {
       cambiarRol(usuarioId: $usuarioId, rol: $rol) {
         id
-        email
+        usuario
         rol
       }
     }
   `,
   reportePorOrigen: `
-    query ReportePorOrigen {
-      reportePorOrigen {
+    query ReportePorOrigen($desde: String, $hasta: String) {
+      reportePorOrigen(desde: $desde, hasta: $hasta) {
         origen
-        cantidadPedidos
-        total
+        unidades
+        facturado
       }
     }
   `,
   probarConexion: `
-    mutation ProbarConexion($objetivo: String!) {
-      probarConexion(objetivo: $objetivo)
+    mutation ProbarConexion($host: String!) {
+      probarConexion(host: $host)
     }
   `,
 };
@@ -63,8 +63,8 @@ export async function obtenerUsuarioActual() {
   return data?.yo ?? null;
 }
 
-export async function iniciarSesion(email, password) {
-  const data = await consultar(OPERACIONES_ADMIN.login, { email, password });
+export async function iniciarSesion(usuario, contrasena) {
+  const data = await consultar(OPERACIONES_ADMIN.login, { usuario, contrasena });
   return data?.login;
 }
 
@@ -83,12 +83,12 @@ export async function actualizarRolUsuario(usuarioId, rol) {
   return data?.cambiarRol;
 }
 
-export async function obtenerReporteOrigen() {
-  const data = await consultar(OPERACIONES_ADMIN.reportePorOrigen);
+export async function obtenerReporteOrigen({ desde = null, hasta = null } = {}) {
+  const data = await consultar(OPERACIONES_ADMIN.reportePorOrigen, { desde, hasta });
   return data?.reportePorOrigen ?? [];
 }
 
-export async function probarConexionAdmin(objetivo) {
-  const data = await consultar(OPERACIONES_ADMIN.probarConexion, { objetivo });
+export async function probarConexionAdmin(host) {
+  const data = await consultar(OPERACIONES_ADMIN.probarConexion, { host });
   return Boolean(data?.probarConexion);
 }
