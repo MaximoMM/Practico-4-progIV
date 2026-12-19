@@ -2,14 +2,18 @@ import { consultar } from './graphql.js';
 
 export const OPERACIONES_CATALOGO = {
   catalogo: `
-    query Catalogo($categoria: String, $busqueda: String) {
-      productos(categoria: $categoria, busqueda: $busqueda) {
+    query Catalogo($filtro: FiltroProductos) {
+      productos(filtro: $filtro) {
         id
+        tipo
         nombre
-        categoria
+        tamanio
+        gramosCafe
         precio
-        disponible
-        imagenUrl
+        variedad {
+          nombre
+          descripcion
+        }
       }
     }
   `,
@@ -23,11 +27,13 @@ export const OPERACIONES_CATALOGO = {
     }
   `,
   crearResena: `
-    mutation CrearResena($input: CrearResenaInput!) {
-      crearResena(input: $input) {
+    mutation CrearResena($texto: String!, $puntaje: Int!) {
+      crearResena(texto: $texto, puntaje: $puntaje) {
         id
+        autor
         texto
         puntaje
+        creadaEn
       }
     }
   `,
@@ -41,8 +47,9 @@ function mapearItemsInput(carrito) {
   return carrito.map(({ productoId, cantidad }) => ({ productoId, cantidad }));
 }
 
-export async function obtenerCatalogo({ categoria = null, busqueda = null } = {}) {
-  const data = await consultar(OPERACIONES_CATALOGO.catalogo, { categoria, busqueda });
+export async function obtenerCatalogo(filtro = null) {
+  const variables = filtro && Object.keys(filtro).length ? { filtro } : {};
+  const data = await consultar(OPERACIONES_CATALOGO.catalogo, variables);
   return data?.productos ?? [];
 }
 
@@ -71,7 +78,7 @@ export async function enviarPedido(carrito, mesaId = null) {
   }
 }
 
-export async function enviarResena(input) {
-  const data = await consultar(OPERACIONES_CATALOGO.crearResena, { input });
+export async function enviarResena({ texto, puntaje }) {
+  const data = await consultar(OPERACIONES_CATALOGO.crearResena, { texto, puntaje });
   return data.crearResena;
 }

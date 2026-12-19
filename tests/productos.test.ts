@@ -97,21 +97,26 @@ interface ProductoGql {
 describe('Catálogo de productos (GraphQL)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    listarMock.mockImplementation(async (filtro?: { tipo?: string; origen?: string; variedad?: string }) => {
-      let resultado = CATALOGO_MOCK.map((p) => ({
-        ...p,
-        tipo: p.tipo === 'espresso' ? 'EXPRESO' : p.tipo === 'filtrado' ? 'FILTRADO' : 'PASTELERIA',
-        variedad: p.variedad ? { nombre: p.variedad, descripcion: '' } : null,
-      }));
-      if (filtro?.tipo) {
-        resultado = resultado.filter((p) => p.tipo === filtro.tipo);
-      }
-      const origen = filtro?.origen ?? filtro?.variedad;
-      if (origen) {
-        resultado = resultado.filter((p) => p.variedad?.nombre === origen);
-      }
-      return resultado;
-    });
+    listarMock.mockImplementation(
+      async (filtro?: { tipo?: string; variedad?: string; q?: string }) => {
+        let resultado = CATALOGO_MOCK.map((p) => ({ ...p }));
+        if (filtro?.tipo) {
+          resultado = resultado.filter((p) => p.tipo === filtro.tipo);
+        }
+        if (filtro?.variedad) {
+          resultado = resultado.filter((p) => p.variedad === filtro.variedad);
+        }
+        if (filtro?.q) {
+          const texto = filtro.q.toLowerCase();
+          resultado = resultado.filter(
+            (p) =>
+              p.nombre.toLowerCase().includes(texto) ||
+              p.descripcion.toLowerCase().includes(texto),
+          );
+        }
+        return resultado;
+      },
+    );
     obtenerMock.mockImplementation(async (id: number | string) => {
       const encontrado = CATALOGO_MOCK.find((p) => p.id === Number(id));
       return encontrado ?? null;

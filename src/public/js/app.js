@@ -6,9 +6,7 @@ import { consultar } from './graphql.js';
 (function () {
   'use strict';
 
-  var API = '/api';
   var CARRITO_KEY = 'origen.carrito';
-  var csrfTokenCache = null;
 
   var estado = {
     tipo: '',
@@ -16,6 +14,38 @@ import { consultar } from './graphql.js';
     q: '',
     carrito: cargarCarrito(),
   };
+
+  var QUERY_PRODUCTOS =
+    'query Catalogo($filtro: FiltroProductos) {' +
+    '  productos(filtro: $filtro) {' +
+    '    id' +
+    '    tipo' +
+    '    nombre' +
+    '    tamanio' +
+    '    gramosCafe' +
+    '    precio' +
+    '    variedad { nombre descripcion }' +
+    '  }' +
+    '}';
+
+  var MUTATION_CREAR_PEDIDO =
+    'mutation CrearPedido($input: NuevoPedidoInput!) {' +
+    '  crearPedido(input: $input) {' +
+    '    id' +
+    '    total' +
+    '    mesa { id numero }' +
+    '  }' +
+    '}';
+
+  var QUERY_RESENAS =
+    'query Resenas {' +
+    '  resenas { id autor texto puntaje creadaEn }' +
+    '}';
+
+  var MUTATION_CREAR_RESENA =
+    'mutation CrearResena($texto: String!, $puntaje: Int!) {' +
+    '  crearResena(texto: $texto, puntaje: $puntaje) { id autor texto puntaje }' +
+    '}';
 
   /* ---------------------------------------------------------------- utils */
   function $(sel) { return document.querySelector(sel); }
@@ -36,17 +66,6 @@ import { consultar } from './graphql.js';
     while (nodo.firstChild) {
       nodo.removeChild(nodo.firstChild);
     }
-  }
-
-  function obtenerCsrf() {
-    if (csrfTokenCache) return Promise.resolve(csrfTokenCache);
-    return fetch(API + '/csrf-token', { credentials: 'same-origin' })
-      .then(function (res) { return res.json(); })
-      .then(function (data) {
-        csrfTokenCache = data.token || data.csrfToken || '';
-        return csrfTokenCache;
-      })
-      .catch(function () { return ''; });
   }
 
   function guardarCarrito() {
@@ -72,47 +91,46 @@ import { consultar } from './graphql.js';
 
   function nombreVariedad(producto) {
     if (!producto || !producto.variedad) return '';
-    if (typeof producto.variedad === 'string') return producto.variedad;
     return producto.variedad.nombre || '';
   }
 
-  /* -------------------------------------------------------------- catálogo */
-  function filtrarProductos(lista) {
-    var tipo = (estado.tipo || '').toLowerCase();
-    var variedad = (estado.variedad || '').toLowerCase();
-    var q = (estado.q || '').trim().toLowerCase();
-
-    return lista.filter(function (p) {
-      var varNombre = nombreVariedad(p);
-      if (tipo && String(p.tipo || '').toLowerCase() !== tipo) return false;
-      if (variedad && varNombre.toLowerCase() !== variedad) return false;
-      if (q) {
-        var texto = [p.nombre, p.tipo, varNombre, p.tamanio, p.descripcion]
-          .filter(Boolean)
-          .join(' ')
-          .toLowerCase();
-        if (texto.indexOf(q) === -1) return false;
-      }
-      return true;
-    });
+  function descripcionVariedad(producto) {
+    if (!producto || !producto.variedad) return '';
+    return producto.variedad.descripcion || '';
   }
 
-  function cargarProductos() {
-    var query =
-      'query Catalogo {' +
-      '  productos {' +
-      '    id nombre precio tipo tamanio' +
-      '    variedad { nombre }' +
-      '  }' +
-      '}';
+  function mapTipoGraphQL(tipo) {
+    var t = String(tipo || '').toLowerCase();
+    if (t === 'espresso' || t === 'expreso') return 'EXPRESO';
+    if (t === 'filtrado') return 'FILTRADO';
+    if (t === 'pasteleria') return 'PASTELERIA';
+    return null;
+  }
 
-    return consultar(query, {}, 'Catalogo')
+  function construirFiltro() {
+    var filtro = {};
+    var tipoEnum = mapTipoGraphQL(estado.tipo);
+    var origen = String(estado.variedad || '').trim();
+    var texto = String(estado.q || '').trim();
+
+    if (tipoEnum) filtro.tipo = tipoEnum;
+    if (origen) filtro.origen = origen;
+    if (texto) filtro.texto = texto;
+
+    return Object.keys(filtro).length ? filtro : null;
+  }
+
+  /* -------------------------------------------------------------- catálogo */
+  function cargarProductos() {
+    var filtro = construirFiltro();
+
+    return consultar(QUERY_PRODUCTOS, { filtro: filtro }, 'Catalogo')
       .then(function (data) {
-        var todos = (data && data.productos) || [];
-        todos.forEach(function (p) { window.__productos[p.id] = p; });
-        var filtrados = filtrarProductos(todos);
-        renderProductos(filtrados);
-        renderResultado({ q: estado.q }, filtrados.length);
+        var productos = (data && data.productos) || [];
+        window.__productos = {};
+        productos.forEach(function (p) { window.__productos[p.id] = p; });
+        renderProductos(productos);
+        renderResultado({ q: estado.q }, productos.length);
       })
       .catch(function (err) {
         renderErrorProductos(mensajeErrorGraphQL(err));
@@ -129,8 +147,6 @@ import { consultar } from './graphql.js';
     }
 
     productos.forEach(function (p) {
-      window.__productos[p.id] = p;
-
       var card = crearElemento('article', 'product-card');
 
       var top = crearElemento('div', 'product-top');
@@ -147,8 +163,9 @@ import { consultar } from './graphql.js';
       card.appendChild(top);
       card.appendChild(tags);
 
-      if (p.descripcion) {
-        card.appendChild(crearElemento('p', 'product-desc', p.descripcion));
+      var desc = descripcionVariedad(p);
+      if (desc) {
+        card.appendChild(crearElemento('p', 'product-desc', desc));
       }
 
       var btn = crearElemento('button', 'btn btn-ghost btn-agregar', 'Agregar');
@@ -191,10 +208,11 @@ import { consultar } from './graphql.js';
     if (existente) {
       existente.cantidad += 1;
     } else {
+      var prod = window.__productos[productoId];
       estado.carrito.push({
         id: productoId,
-        nombre: window.__productos[productoId] ? window.__productos[productoId].nombre : 'Producto',
-        precio: window.__productos[productoId] ? window.__productos[productoId].precio : 0,
+        nombre: prod ? prod.nombre : 'Producto',
+        precio: prod ? prod.precio : 0,
         cantidad: 1,
       });
     }
@@ -284,21 +302,18 @@ import { consultar } from './graphql.js';
   function enviarPedido(evento) {
     evento.preventDefault();
     var feedback = $('#pedido-feedback');
+
+    if (estado.carrito.length === 0) {
+      feedback.className = 'form-feedback is-error';
+      feedback.textContent = 'Agregá al menos un producto antes de enviar el pedido.';
+      return;
+    }
+
     feedback.className = 'form-feedback';
     feedback.textContent = 'Enviando…';
 
     var mesaRaw = String(($('#pedido-mesa') && $('#pedido-mesa').value) || '').trim();
-    var mesaNum = mesaRaw ? Number.parseInt(mesaRaw, 10) : NaN;
-    var clienteInput = $('#pedido-cliente');
-    var cliente = String((clienteInput && clienteInput.value) || '').trim();
-
-    var mutation =
-      'mutation CrearPedido($input: NuevoPedidoInput!) {' +
-      '  crearPedido(input: $input) {' +
-      '    id total' +
-      '    mesa { id numero }' +
-      '  }' +
-      '}';
+    var mesaNum = /^\d+$/.test(mesaRaw) ? Number.parseInt(mesaRaw, 10) : NaN;
 
     var input = {
       items: estado.carrito.map(function (item) {
@@ -308,14 +323,8 @@ import { consultar } from './graphql.js';
     if (!Number.isNaN(mesaNum) && mesaNum > 0) {
       input.mesaId = mesaNum;
     }
-    if (cliente) {
-      input.cliente = cliente;
-    }
 
-    obtenerCsrf()
-      .then(function () {
-        return consultar(mutation, { input: input }, 'CrearPedido');
-      })
+    consultar(MUTATION_CREAR_PEDIDO, { input: input }, 'CrearPedido')
       .then(function (data) {
         var pedido = data && data.crearPedido;
         var numMesa = pedido && pedido.mesa ? pedido.mesa.numero : mesaRaw;
@@ -336,9 +345,7 @@ import { consultar } from './graphql.js';
 
   /* ---------------------------------------------------------------- reseñas */
   function cargarResenas() {
-    var query = 'query Resenas { resenas { id autor texto puntaje } }';
-
-    return consultar(query, {}, 'Resenas')
+    return consultar(QUERY_RESENAS, {}, 'Resenas')
       .then(function (data) {
         var lista = (data && data.resenas) || [];
         var cont = $('#lista-resenas');
@@ -350,11 +357,8 @@ import { consultar } from './graphql.js';
         }
 
         lista.forEach(function (c) {
-          var valorPuntaje = c.calificacion != null
-            ? c.calificacion
-            : (c.puntaje != null ? c.puntaje : (c.estrellas != null ? c.estrellas : c.rating));
           var estrellas = '';
-          var cantidadEstrellas = Math.max(0, Math.min(5, Number(valorPuntaje || 0)));
+          var cantidadEstrellas = Math.max(0, Math.min(5, Number(c.puntaje || 0)));
           for (var i = 0; i < cantidadEstrellas; i++) estrellas += '★';
 
           var article = crearElemento('article', 'review');
@@ -367,10 +371,12 @@ import { consultar } from './graphql.js';
           cont.appendChild(article);
         });
       })
-      .catch(function () {
+      .catch(function (err) {
         var cont = $('#lista-resenas');
         limpiarNodo(cont);
-        cont.appendChild(crearElemento('p', 'empty', 'Todavía no hay reseñas. ¡Sé el primero!'));
+        cont.appendChild(
+          crearElemento('p', 'empty', 'No se pudieron cargar las reseñas: ' + mensajeErrorGraphQL(err))
+        );
       });
   }
 
@@ -380,20 +386,12 @@ import { consultar } from './graphql.js';
     feedback.className = 'form-feedback';
     feedback.textContent = 'Publicando…';
 
-    var mutation =
-      'mutation CrearResena($texto: String!,$puntaje: Int!) {' +
-      '  crearResena(texto: $texto, puntaje:$puntaje) { id }' +
-      '}';
-
     var variables = {
       texto: $('#resena-texto').value,
       puntaje: Number($('#resena-calificacion').value),
     };
 
-    obtenerCsrf()
-      .then(function () {
-        return consultar(mutation, variables, 'CrearResena');
-      })
+    consultar(MUTATION_CREAR_RESENA, variables, 'CrearResena')
       .then(function () {
         feedback.className = 'form-feedback is-ok';
         feedback.textContent = '¡Gracias por tu reseña!';
@@ -409,13 +407,12 @@ import { consultar } from './graphql.js';
   /* ------------------------------------------------------------- listeners */
   function init() {
     window.__productos = {};
-    obtenerCsrf();
 
     document.querySelectorAll('.chip').forEach(function (chip) {
       chip.addEventListener('click', function () {
         document.querySelectorAll('.chip').forEach(function (c) { c.classList.remove('is-active'); });
         chip.classList.add('is-active');
-        estado.tipo = chip.getAttribute('data-tipo');
+        estado.tipo = chip.getAttribute('data-tipo') || '';
         cargarProductos();
       });
     });
