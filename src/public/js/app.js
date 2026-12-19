@@ -70,27 +70,49 @@ import { consultar } from './graphql.js';
     return err.message || fallback || 'error desconocido';
   }
 
+  function nombreVariedad(producto) {
+    if (!producto || !producto.variedad) return '';
+    if (typeof producto.variedad === 'string') return producto.variedad;
+    return producto.variedad.nombre || '';
+  }
+
   /* ------------------------------------------------------------- catálogo */
+  function filtrarProductos(lista) {
+    var tipo = (estado.tipo || '').toLowerCase();
+    var variedad = (estado.variedad || '').toLowerCase();
+    var q = (estado.q || '').trim().toLowerCase();
+
+    return lista.filter(function (p) {
+      var varNombre = nombreVariedad(p);
+      if (tipo && String(p.tipo || '').toLowerCase() !== tipo) return false;
+      if (variedad && varNombre.toLowerCase() !== variedad) return false;
+      if (q) {
+        var texto = [p.nombre, p.tipo, varNombre, p.tamanio, p.descripcion]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (texto.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+  }
+
   function cargarProductos() {
     var query =
-      'query Catalogo($tipo: String, $variedad: String, $q: String) {' +
-      '  productos(tipo: $tipo, variedad: $variedad, q: $q) {' +
-      '    id nombre descripcion precio tipo variedad tamano' +
+      'query Catalogo {' +
+      '  productos {' +
+      '    id nombre precio tipo tamanio' +
+      '    variedad { id nombre }' +
       '  }' +
       '}';
 
-    var variables = {
-      tipo: estado.tipo || null,
-      variedad: estado.variedad || null,
-      q: estado.q || null,
-    };
-
-    return consultar(query, variables, 'Catalogo')
+    return consultar(query, {}, 'Catalogo')
       .then(function (data) {
-        var lista = (data && data.productos) || [];
-        lista.forEach(function (p) { window.__productos[p.id] = p; });
-        renderProductos(lista);
-        renderResultado({ q: estado.q }, lista.length);
+        var todos = (data && data.productos) || [];
+        todos.forEach(function (p) { window.__productos[p.id] = p; });
+        var filtrados = filtrarProductos(todos);
+        renderProductos(filtrados);
+        renderResultado({ q: estado.q }, filtrados.length);
       })
       .catch(function (err) {
         renderErrorProductos(mensajeErrorGraphQL(err));
@@ -117,18 +139,22 @@ import { consultar } from './graphql.js';
 
       var tags = crearElemento('div', 'product-tags');
       tags.appendChild(crearElemento('span', 'tag', p.tipo));
-      if (p.variedad) tags.appendChild(crearElemento('span', 'tag tag-origen', p.variedad));
-      if (p.tamano) tags.appendChild(crearElemento('span', 'tag', p.tamano));
 
-      var desc = crearElemento('p', 'product-desc', p.descripcion);
-
-      var btn = crearElemento('button', 'btn btn-ghost btn-agregar', 'Agregar');
-      btn.setAttribute('data-id', String(p.id));
+      var varNombre = nombreVariedad(p);
+      if (varNombre) tags.appendChild(crearElemento('span', 'tag tag-origen', varNombre));
+      if (p.tamanio) tags.appendChild(crearElemento('span', 'tag', p.tamanio));
 
       card.appendChild(top);
       card.appendChild(tags);
-      card.appendChild(desc);
+
+      if (p.descripcion) {
+        card.appendChild(crearElemento('p', 'product-desc', p.descripcion));
+      }
+
+      var btn = crearElemento('button', 'btn btn-ghost btn-agregar', 'Agregar');
+      btn.setAttribute('data-id', String(p.id));
       card.appendChild(btn);
+
       grid.appendChild(card);
     });
   }
