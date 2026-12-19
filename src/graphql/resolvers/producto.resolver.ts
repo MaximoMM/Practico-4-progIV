@@ -15,6 +15,13 @@ const MAPA_TIPO_PRODUCTO: Record<string, TipoProductoGraphQL> = {
   pastelería: 'PASTELERIA',
 };
 
+const MAPA_TIPO_A_SERVICIO: Record<string, string> = {
+  EXPRESO: 'espresso',
+  ESPRESSO: 'espresso',
+  FILTRADO: 'filtrado',
+  PASTELERIA: 'pasteleria',
+};
+
 function normalizarTipoProducto(tipo: unknown): TipoProductoGraphQL {
   if (typeof tipo === 'string') {
     const clave = tipo.trim().toLowerCase();
@@ -25,12 +32,52 @@ function normalizarTipoProducto(tipo: unknown): TipoProductoGraphQL {
   return 'EXPRESO';
 }
 
+function traducirFiltro(
+  filtro?: Record<string, unknown> | null,
+): Record<string, unknown> | undefined {
+  if (!filtro) return undefined;
+
+  const resultado: Record<string, unknown> = {};
+
+  if (typeof filtro.tipo === 'string' && filtro.tipo.trim()) {
+    const clave = filtro.tipo.trim().toUpperCase();
+    resultado.tipo = MAPA_TIPO_A_SERVICIO[clave] ?? filtro.tipo.trim().toLowerCase();
+  }
+
+  if (typeof filtro.origen === 'string' && filtro.origen.trim()) {
+    resultado.variedad = filtro.origen.trim();
+  }
+
+  if (typeof filtro.texto === 'string' && filtro.texto.trim()) {
+    resultado.q = filtro.texto.trim();
+  }
+
+  return Object.keys(resultado).length > 0 ? resultado : undefined;
+}
+
 function obtenerCatalogo(): ServicioCatalogo {
   const mod = catalogoServiceModule as unknown as {
     catalogoService?: ServicioCatalogo;
     default?: ServicioCatalogo;
   };
   return mod.catalogoService ?? mod.default ?? (catalogoServiceModule as unknown as ServicioCatalogo);
+}
+
+function mapearVariedad(obj: Record<string, unknown>) {
+  if (obj.variedad && typeof obj.variedad === 'object') {
+    const v = obj.variedad as Record<string, unknown>;
+    return {
+      nombre: String(v.nombre ?? ''),
+      descripcion: String(v.descripcion ?? ''),
+    };
+  }
+  if (typeof obj.variedad === 'string' && obj.variedad.trim()) {
+    return {
+      nombre: obj.variedad.trim(),
+      descripcion: String(obj.descripcion ?? ''),
+    };
+  }
+  return null;
 }
 
 function mapearProducto(r: unknown) {
@@ -42,22 +89,19 @@ function mapearProducto(r: unknown) {
         ? obj.disponible
         : Boolean(obj.activo ?? obj.disponible);
 
+  const tamanioCrudo = obj.tamanio ?? obj.tamano;
+  const gramosCrudo = obj.gramosCafe ?? obj.gramos;
+
   return {
     id: String(obj.id),
     tipo: normalizarTipoProducto(obj.tipo) as never,
     nombre: String(obj.nombre ?? ''),
-    tamanio: obj.tamanio ? String(obj.tamanio) : null,
+    tamanio: tamanioCrudo ? String(tamanioCrudo) : null,
     gramosCafe:
-      obj.gramosCafe !== undefined && obj.gramosCafe !== null
-        ? Number(obj.gramosCafe)
+      gramosCrudo !== undefined && gramosCrudo !== null
+        ? Number(gramosCrudo)
         : null,
-    variedad:
-      obj.variedad && typeof obj.variedad === 'object'
-        ? {
-            nombre: String((obj.variedad as Record<string, unknown>).nombre ?? ''),
-            descripcion: String((obj.variedad as Record<string, unknown>).descripcion ?? ''),
-          }
-        : null,
+    variedad: mapearVariedad(obj),
     precio: Number(obj.precio ?? 0),
     disponible,
   };
@@ -69,8 +113,20 @@ export const productoResolvers: Resolvers = {
       const servicio = obtenerCatalogo();
       if (!servicio.listar) return [];
       const filtroArg = (args as { filtro?: Record<string, unknown> | null }).filtro ?? undefined;
-      const rows = await servicio.listar(filtroArg);
-      return rows.map(mapearProducto);
+      const filtroServicio = traducirFiltro(filtroArg);
+      const rows = await servicio.listar(filtroServicio);
+      let mapeados = rows.map(mapearProducto);
+
+      if (
+        filtroArg &&
+        typeof filtroArg.precioMax === 'number' &&
+        Number.isFinite(filtroArg.precioMax)
+      ) {
+        const precioMax = filtroArg.precioMax;
+        mapeados = mapeados.filter((p) => p.precio <= precioMax);
+      }
+
+      return mapeados;
     },
 
     producto: async (_parent, args, ctx) => {
