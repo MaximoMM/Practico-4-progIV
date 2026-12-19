@@ -325,7 +325,7 @@ import { consultar } from './graphql.js';
 
   /* --------------------------------------------------------------- reseñas */
   function cargarReseñas() {
-    var query = 'query Resenas { resenas { id autor calificacion texto } }';
+    var query = 'query Resenas { resenas { id autor texto } }';
 
     return consultar(query, {}, 'Resenas')
       .then(function (data) {
@@ -339,14 +339,17 @@ import { consultar } from './graphql.js';
         }
 
         lista.forEach(function (c) {
+          var valorPuntaje = c.calificacion != null
+            ? c.calificacion
+            : (c.puntaje != null ? c.puntaje : (c.estrellas != null ? c.estrellas : c.rating));
           var estrellas = '';
-          var cantidadEstrellas = Math.max(0, Math.min(5, Number(c.calificacion || 0)));
+          var cantidadEstrellas = Math.max(0, Math.min(5, Number(valorPuntaje || 0)));
           for (var i = 0; i < cantidadEstrellas; i++) estrellas += '★';
 
           var article = crearElemento('article', 'review');
           var head = crearElemento('div', 'review-head');
           head.appendChild(crearElemento('span', 'review-author', c.autor || ''));
-          head.appendChild(crearElemento('span', 'review-stars', estrellas));
+          if (estrellas) head.appendChild(crearElemento('span', 'review-stars', estrellas));
 
           article.appendChild(head);
           article.appendChild(crearElemento('p', 'review-text', c.texto || ''));
