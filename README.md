@@ -1,14 +1,15 @@
 # ☕ Cafetería Origen — proyecto didáctico de Ciberseguridad
 
-> Sitio web + API de una cafetería de especialidad **deliberadamente vulnerable**,
+> Sitio web + API (migrada a **GraphQL** con Apollo Server) de una cafetería de especialidad **deliberadamente vulnerable**,
 > para el práctico de **Redes y Seguridad (Programación IV)**.
 >
 > La historia es la de **Valentina**, que abrió una cafetería de especialidad y
 > necesita ordenar los pedidos que hoy anota en un cuaderno.
 
 El proyecto **funciona**: la web anda, la API responde, los pedidos se calculan
-y los tests pasan. Sobre esa base hay **fallas de seguridad reales** (OWASP Top 10)
-que los alumnos tienen que encontrar, observar, explicar y corregir.
+y los tests pasan. Sobre esa base hay **fallas de seguridad reales** (OWASP Top 10
+y fallas específicas de GraphQL) que los alumnos tienen que encontrar, observar,
+explicar y corregir.
 
 ---
 
@@ -24,13 +25,14 @@ docker compose up -d --build
 | Qué | Dónde |
 |---|---|
 | Sitio web | http://localhost:8080 |
+| Vista de barra | http://localhost:8080/barra.html |
 | Panel de administración | http://localhost:8080/admin.html |
-| API | http://localhost:8080/api |
+| Endpoint GraphQL | http://localhost:8080/graphql |
+| Token CSRF (REST auxiliar) | http://localhost:8080/api/csrf-token |
 | Healthcheck | http://localhost:8080/api/salud |
 
-> **Si el puerto 8080 está ocupado** (es muy común en máquinas con varios
-> proyectos): `export APP_PORT=8090` (Linux/macOS) o `$env:APP_PORT=8090`
-> (PowerShell) antes de `docker compose up -d`.
+> **Si el puerto 8080 está ocupado**: `export APP_PORT=8090` (Linux/macOS) o
+> `$env:APP_PORT=8090` (PowerShell) antes de `docker compose up -d`.
 
 Otros comandos:
 
@@ -51,9 +53,11 @@ se edita con el IDE y el contenedor toma los cambios al reiniciar:
 docker compose restart app
 ```
 
+*(Si se modifican archivos estáticos copiados en la imagen sin bind mount, usar `docker compose up --build -d`.)*
+
 ### Correr los tests
 
-Hay **dos baterías**, y conviene entender la diferencia:
+Hay **dos baterías** (más el análisis estático), y conviene entender la diferencia:
 
 | Comando | Qué mide | Al empezar | Al terminar |
 |---|---|---|---|
@@ -62,7 +66,7 @@ Hay **dos baterías**, y conviene entender la diferencia:
 | `npm run test:todo` | Las dos juntas | — | — |
 
 ```bash
-docker compose exec app npm test              # tests funcionales
+docker compose exec app npm test               # tests funcionales
 docker compose exec app npm run test:seguridad # batería de seguridad
 docker compose exec app npm run test:todo      # todo junto
 ```
@@ -98,13 +102,13 @@ El objetivo es que termine en `✔` sin que se rompan los tests.
 | `mozo` | `mozo123` | mozo | Personal de sala |
 | `cliente` | `cliente` | cliente | Para probar la **escalada de privilegios** |
 
-Las contraseñas están en **texto plano** en la base (falla intencional).
+Las contraseñas están en **texto plano** en la base en la versión inicial (falla intencional).
 
 ---
 
 ## 3. Estructura
 
-```
+```text
 cafeteria-origen/
 ├── docker-compose.yml          # app + base de datos, red propia (10.89.0.0/24)
 ├── Dockerfile
@@ -112,7 +116,7 @@ cafeteria-origen/
 ├── docker/initdb/              # esquema SQL + usuario de mínimos privilegios
 ├── src/
 │   ├── server.ts               # arranque
-│   ├── app.ts                  # Express, middlewares, rutas
+│   ├── app.ts                  # Express, middlewares, rutas y Apollo Server
 │   ├── config.ts               # configuración  ← secretos hardcodeados (falla)
 │   ├── db.ts                   # pool de PostgreSQL
 │   ├── catalogo.ts             # catálogo y cálculo de precios
@@ -120,8 +124,11 @@ cafeteria-origen/
 │   ├── tipos.ts                # tipos compartidos (filas de la base, sesión)
 │   ├── middleware/             # sesión, auth, errores
 │   ├── services/               # lógica de negocio  ← inyecciones SQL
-│   ├── routes/                 # endpoints REST
-│   └── public/                 # el sitio web (HTML + CSS + JS)
+│   ├── routes/                 # endpoints REST (incluye /api/csrf-token)
+│   └── public/                 # el sitio web (HTML + CSS + JS modular)
+│       └── js/
+│           ├── graphql.js      # cliente fetch POST /graphql
+│           └── app.js          # catálogo, carrito, pedidos y reseñas
 ├── tests/                      # tests funcionales (npm test)
 │   ├── productos.test.ts
 │   ├── pedidos.test.ts
@@ -130,16 +137,156 @@ cafeteria-origen/
 │   ├── seguridad.test.ts            # batería de seguridad (npm run test:seguridad)
 │   ├── seguridad-login.test.ts      # (aislada: usa el rate limiter)
 │   └── seguridad-fuerza-bruta.test.ts
-└── scripts/check-security.ts   # checklist de seguridad (npm run check:security)
+├── scripts/check-security.ts   # checklist de seguridad (npm run check:security)
+├── REST-VS-GRAPHQL.md          # comparativa y mediciones DevTools
+└── SEGURIDAD-GRAPHQL.md        # reflexiones sobre fallas 25 a 32
 ```
 
 ---
 
-## 4. API
+## 4. API GraphQL y esquema final
+
+El frontend público consume `POST /graphql` mediante `consultar(query, variables, operationName)` en `src/public/js/graphql.js`, conservando `GET /api/csrf-token` fuera de GraphQL.
+
+### Esquema principal utilizado por el cliente
+
+```graphql
+type Variedad {
+  nombre: String!
+}
+
+type Producto {
+  id: ID!
+  nombre: String!
+  precio: Float!
+  tipo: String!
+  tamanio: String
+  variedad: Variedad
+}
+
+type Resena {
+  id: ID!
+  autor: String!
+  texto: String!
+}
+
+type PedidoCreado {
+  id: ID!
+  total: Float!
+  mesa: String!
+}
+
+input ItemPedidoInput {
+  productoId: ID!
+  cantidad: Int!
+}
+
+input CrearPedidoInput {
+  mesa: String!
+  cliente: String!
+  items: [ItemPedidoInput!]!
+}
+
+input CrearResenaInput {
+  autor: String!
+  texto: String!
+  calificacion: Int
+}
+
+type Query {
+  productos: [Producto!]!
+  resenas: [Resena!]!
+}
+
+type Mutation {
+  crearPedido(input: CrearPedidoInput!): PedidoCreado!
+  crearResena(input: CrearResenaInput!): Resena!
+}
+```
+
+### Ejemplos de operaciones
+
+**1. Obtener catálogo (`Query.productos`)**
+
+```graphql
+query Catalogo {
+  productos {
+    id
+    nombre
+    precio
+    tipo
+    tamanio
+    variedad {
+      nombre
+    }
+  }
+}
+```
+
+**2. Obtener reseñas (`Query.resenas`)**
+
+```graphql
+query Resenas {
+  resenas {
+    id
+    autor
+    texto
+  }
+}
+```
+
+**3. Crear pedido (`Mutation.crearPedido`)**
+
+```graphql
+mutation CrearPedido($input: CrearPedidoInput!) {
+  crearPedido(input: $input) {
+    id
+    total
+    mesa
+  }
+}
+```
+
+Variables:
+
+```json
+{
+  "input": {
+    "mesa": "4",
+    "cliente": "Ana",
+    "items": [{ "productoId": "1", "cantidad": 2 }]
+  }
+}
+```
+
+**4. Publicar reseña (`Mutation.crearResena`)**
+
+```graphql
+mutation CrearResena($input: CrearResenaInput!) {
+  crearResena(input: $input) {
+    id
+  }
+}
+```
+
+Variables:
+
+```json
+{
+  "input": {
+    "autor": "Tiago",
+    "texto": "Excelente espresso",
+    "calificacion": 5
+  }
+}
+```
+
+### Endpoints REST heredados / auxiliares
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| GET | `/api/productos?tipo=&variedad=&q=` | Catálogo con filtros |
+| GET | `/api/csrf-token` | Token anti-CSRF para formularios y mutaciones |
+| GET | `/api/productos?tipo=&variedad=&q=` | Catálogo con filtros (REST legacy) |
 | GET | `/api/productos/variedades` | Orígenes disponibles |
 | GET | `/api/productos/:id` | Un producto |
 | POST | `/api/pedidos` | Crear pedido (devuelve el total) |
@@ -151,7 +298,7 @@ cafeteria-origen/
 | GET | `/api/reportes/mas-vendido` | Producto más vendido |
 | GET | `/api/reportes/ticket-promedio` | Ticket promedio |
 | GET | `/api/reportes/ventas-por-variedad?variedad=` | Ventas por origen |
-| GET | `/api/comentarios` · POST `/api/comentarios` | Reseñas |
+| GET | `/api/comentarios` · POST `/api/comentarios` | Reseñas (REST legacy) |
 | POST | `/api/auth/login` · `/api/auth/logout` · GET `/api/auth/yo` | Sesión |
 | — | `/api/admin/*` | Panel (usuarios, productos, conexión, subida de archivos) |
 | GET | `/api/_diagnostico` | Diagnóstico del servidor |
@@ -201,14 +348,16 @@ La tabla es un resumen; el **inventario detallado con archivo y línea** está e
 | 23 | **Sin cabeceras de seguridad** (helmet, CSP) | `app.ts` | XSS-03 / CFG-01 |
 | 24 | **Base de datos sin contraseña y con el superusuario** | `docker-compose.yml` | SQLI-03/05 |
 
-Los detalle de cada falla, cómo observarlas **sin automatizar** y cómo
+Los detalles de cada falla, cómo observarlas **sin automatizar** y cómo
 corregirlas están en:
 
 - **[`VULNERABILIDADES.md`](VULNERABILIDADES.md)** — **catálogo completo** con la
-  ubicación exacta (archivo y línea) de las 28 fallas, por qué ocurre cada una,
+  ubicación exacta (archivo y línea) de las fallas base, por qué ocurre cada una,
   cómo se observa a mano y qué control del checklist cubre.
+- **[`SEGURIDAD-GRAPHQL.md`](SEGURIDAD-GRAPHQL.md)** — reflexiones, observación,
+  corrección y tests de las fallas nuevas de GraphQL (25 a 32).
+- **[`REST-VS-GRAPHQL.md`](REST-VS-GRAPHQL.md)** — comparativa y mediciones en DevTools.
 - **[`GUIA-PRACTICA.md`](GUIA-PRACTICA.md)** — para los alumnos.
-
 
 Cada falla de la tabla tiene además **un test que la detecta** en
 `npm run test:seguridad`. El mapeo falla → test está en
@@ -218,7 +367,6 @@ Cada falla de la tabla tiene además **un test que la detecta** en
 
 ## 6. Reglas de la práctica
 
-El apunte es explícito: **se observa y se defiende, no se automatiza**.
 
 - Todo se hace **contra la instalación local** (`localhost`). Nunca contra sistemas ajenos.
 - **No se escriben scripts que automatiquen ataques** (ni de fuerza bruta, ni de CSRF).
@@ -226,8 +374,3 @@ El apunte es explícito: **se observa y se defiende, no se automatiza**.
 - Cada práctica va acompañada de una **reflexión**: ¿qué habría que cambiar en un
   proyecto real para que esto no pasara?
 
----
-
-## 7. Entregables del alumno
-
-Copiar el link del repositorio en [`Documento de Google Sheet`](https://docs.google.com/spreadsheets/d/1pDqMmQXn5BgECrv8xF_jXD2uE_Iyz9xq38HmnOxnvBU/edit?gid=0#gid=0)
