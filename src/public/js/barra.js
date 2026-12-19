@@ -19,6 +19,8 @@ const MUTATION_CAMBIAR_ESTADO = `
   }
 `;
 
+let cargandoCola = false;
+
 function obtenerElementosDom() {
   return {
     elPendientes: document.getElementById('lista-pendientes'),
@@ -83,14 +85,19 @@ function renderizarColumna(contenedor, pedidos, configuracion, onCambiarEstado) 
 }
 
 export async function cargarCola() {
+  if (cargandoCola) return;
+  cargandoCola = true;
+
   const { elPendientes, elPreparacion, elError, elEstado } = obtenerElementosDom();
 
   const onCambiarEstado = async (id, estado, btn) => {
     try {
       await consultar(MUTATION_CAMBIAR_ESTADO, { id, estado });
+      cargandoCola = false;
       await cargarCola();
     } catch (err) {
-      establecerError(elError, err.message);
+      const mensaje = err instanceof Error ? err.message : String(err ?? 'Error inesperado');
+      establecerError(elError, mensaje);
       btn.disabled = false;
     }
   };
@@ -128,7 +135,10 @@ export async function cargarCola() {
       elEstado.textContent = `Última actualización: ${new Date().toLocaleTimeString('es-AR')}`;
     }
   } catch (err) {
-    establecerError(elError, err.message);
+    const mensaje = err instanceof Error ? err.message : String(err ?? 'Error al cargar cola');
+    establecerError(elError, mensaje);
+  } finally {
+    cargandoCola = false;
   }
 }
 

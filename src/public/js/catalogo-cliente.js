@@ -14,7 +14,7 @@ export const OPERACIONES_CATALOGO = {
     }
   `,
   crearPedido: `
-    mutation CrearPedido($input: CrearPedidoInput!) {
+    mutation CrearPedido($input: NuevoPedidoInput!) {
       crearPedido(input: $input) {
         id
         estado

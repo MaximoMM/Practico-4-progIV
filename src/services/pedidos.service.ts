@@ -10,13 +10,14 @@ import {
 import type { Pedido, PedidoConItems, PedidoItem, Producto } from '../tipos';
 
 export interface ItemPedido {
-  productoId: number;
+  productoId: number | string;
   cantidad: number;
 }
 
 export interface NuevoPedido {
-  mesa: string;
-  cliente: string;
+  mesa?: string | number | null;
+  mesaId?: number | string | null;
+  cliente?: string;
   items: ItemPedido[];
 }
 
@@ -25,10 +26,23 @@ type Id = number | string;
 const MAX_ITEMS_PEDIDO = 30;
 const MAX_CANTIDAD_ITEM = 50;
 
-export async function crear({ mesa, cliente, items }: NuevoPedido): Promise<PedidoConItems | null> {
-  const mesaNormalizada = typeof mesa === 'number' ? String(mesa) : mesa;
+export async function crear({
+  mesa,
+  mesaId,
+  cliente,
+  items,
+}: NuevoPedido): Promise<PedidoConItems | null> {
+  const fuenteMesa =
+    mesa !== undefined && mesa !== null && String(mesa).trim() !== '' ? mesa : mesaId;
+  const mesaNormalizada =
+    typeof fuenteMesa === 'number' || typeof fuenteMesa === 'string'
+      ? String(fuenteMesa).trim()
+      : '';
   const mesaValida = validarTexto(mesaNormalizada, 1, 20, 'mesa');
-  const clienteValido = validarTexto(cliente, 1, 80, 'cliente');
+
+  const clienteNormalizado =
+    typeof cliente === 'string' && cliente.trim() !== '' ? cliente.trim() : 'Mostrador';
+  const clienteValido = validarTexto(clienteNormalizado, 1, 80, 'cliente');
 
   if (!Array.isArray(items) || items.length === 0 || items.length > MAX_ITEMS_PEDIDO) {
     throw new ErrorValidacion(
@@ -43,7 +57,7 @@ export async function crear({ mesa, cliente, items }: NuevoPedido): Promise<Pedi
       throw new ErrorValidacion('Cada item del pedido debe ser un objeto válido.');
     }
 
-    const productoId = validarEntero(item.productoId, 1, 1_000_000, 'productoId');
+    const productoId = validarEntero(item.productoId, 1, 1_000_000, 'productoId', true);
     const cantidad = validarEntero(item.cantidad, 1, MAX_CANTIDAD_ITEM, 'cantidad');
 
     const producto = await buscarProducto(productoId);
@@ -66,7 +80,7 @@ export async function crear({ mesa, cliente, items }: NuevoPedido): Promise<Pedi
 
   const { rows } = await db.query<Pedido>(
     `INSERT INTO pedidos (mesa, cliente, estado, total)
-     VALUES ($1, $2, 'abierto', $3)
+     VALUES ($1, $2, 'PENDIENTE', $3)
      RETURNING *`,
     [mesaValida, clienteValido, total],
   );
@@ -139,7 +153,12 @@ export async function obtenerConItems(id: Id): Promise<PedidoConItems | null> {
 
 export async function cambiarEstado(id: Id, estado: string): Promise<Pedido | null> {
   const idValido = validarEntero(id, 1, 1_000_000_000, 'id', true);
-  const estadoValido = validarListaBlanca(estado, ESTADOS_PEDIDO_PERMITIDOS, 'estado');
+  const estadoNormalizado = String(estado).trim().toUpperCase();
+  const estadoValido = validarListaBlanca(
+    estadoNormalizado,
+    ESTADOS_PEDIDO_PERMITIDOS,
+    'estado',
+  );
 
   const { rows } = await db.query<Pedido>(
     'UPDATE pedidos SET estado = $1 WHERE id = $2 RETURNING *',
@@ -147,3 +166,15 @@ export async function cambiarEstado(id: Id, estado: string): Promise<Pedido | nu
   );
   return rows[0] || null;
 }
+
+export const pedidosService = {
+  obtenerPorId: (id: string) => obtenerConItems(id),
+  listar: async (filtro?: { mesaId?: number; estado?: string }) => {
+    const mesaFiltro = filtro?.mesaId !== undefined ? String(filtro.mesaId) : undefined;
+    const rows = await listar(mesaFiltro);
+    if (!filtro?.estado) return rows;
+    return rows.filter((r) => String(r.estado) === String(filtro.estado));
+  },
+  crear: (input: NuevoPedido) => crear(input),
+  cambiarEstado: (id: string, estado: string) => cambiarEstado(id, estado),
+};
