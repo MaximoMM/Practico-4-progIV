@@ -85,7 +85,7 @@ import { consultar } from './graphql.js';
       q: estado.q || null,
     };
 
-    return consultar('Catalogo', variables, query)
+    return consultar(query, variables, 'Catalogo')
       .then(function (data) {
         var lista = (data && data.productos) || [];
         lista.forEach(function (p) { window.__productos[p.id] = p; });
@@ -278,7 +278,7 @@ import { consultar } from './graphql.js';
 
     obtenerCsrf()
       .then(function () {
-        return consultar('CrearPedido', variables, mutation);
+        return consultar(mutation, variables, 'CrearPedido');
       })
       .then(function (data) {
         var pedido = data && data.crearPedido;
@@ -301,7 +301,7 @@ import { consultar } from './graphql.js';
   function cargarReseñas() {
     var query = 'query Resenas { resenas { id autor calificacion texto } }';
 
-    return consultar('Resenas', {}, query)
+    return consultar(query, {}, 'Resenas')
       .then(function (data) {
         var lista = (data && data.resenas) || [];
         var cont = $('#lista-resenas');
@@ -355,7 +355,7 @@ import { consultar } from './graphql.js';
 
     obtenerCsrf()
       .then(function () {
-        return consultar('CrearResena', variables, mutation);
+        return consultar(mutation, variables, 'CrearResena');
       })
       .then(function () {
         feedback.className = 'form-feedback is-ok';
