@@ -17,7 +17,7 @@
     "check:security": "node --import tsx scripts/check-security.ts",
     "test:todo": "npm test && npm run test:seguridad && npm run check:security",
     "codegen": "graphql-codegen --config codegen.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test --config playwright.config.ts"
   },
   "engines": {
     "node": ">=20"

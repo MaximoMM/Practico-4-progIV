@@ -25,14 +25,19 @@ export type CodigoErrorGraphQL =
 
 export type RolGraphQL = 'ADMIN' | 'BARISTA' | 'MOZO' | 'CLIENTE';
 
-export type EstadoPedidoBD = (typeof ESTADOS_PEDIDO_PERMITIDOS)[number];
-
 export type EstadoPedidoGraphQL =
   | 'PENDIENTE'
   | 'EN_PREPARACION'
   | 'LISTO'
   | 'ENTREGADO'
   | 'CANCELADO';
+
+export type EstadoPedidoBD =
+  | 'abierto'
+  | 'preparando'
+  | 'listo'
+  | 'entregado'
+  | 'cancelado';
 
 export interface ConfiguracionSeguridad {
   readonly maxProfundidad?: number;
@@ -108,15 +113,22 @@ const PARES_ESTADOS: ReadonlyArray<readonly [EstadoPedidoBD, EstadoPedidoGraphQL
   ['cancelado', 'CANCELADO'],
 ];
 
-const MAPA_ESTADO_A_GRAPHQL: ReadonlyMap<string, EstadoPedidoGraphQL> = new Map<
+const ALIAS_ESTADO_PEDIDO: ReadonlyMap<string, EstadoPedidoGraphQL> = new Map<
   string,
   EstadoPedidoGraphQL
->(PARES_ESTADOS);
+>([
+  ...PARES_ESTADOS.map(([bd, gql]) => [bd, gql] as const),
+  ...PARES_ESTADOS.map(([, gql]) => [gql, gql] as const),
+  ['pendiente', 'PENDIENTE'],
+  ['en_preparacion', 'EN_PREPARACION'],
+]);
 
 const MAPA_ESTADO_A_BD: ReadonlyMap<EstadoPedidoGraphQL, EstadoPedidoBD> = new Map<
   EstadoPedidoGraphQL,
   EstadoPedidoBD
 >(PARES_ESTADOS.map(([bd, gql]) => [gql, bd]));
+
+const ESTADOS_PERMITIDOS_SET: ReadonlySet<string> = new Set<string>(ESTADOS_PEDIDO_PERMITIDOS);
 
 const TRANSICIONES_VALIDAS: Readonly<Record<EstadoPedidoGraphQL, readonly EstadoPedidoGraphQL[]>> = {
   PENDIENTE: ['EN_PREPARACION', 'CANCELADO'],
@@ -151,11 +163,28 @@ export function aRolBD(rol: RolGraphQL): RolBD {
 }
 
 export function aEstadoGraphQL(estado: string): EstadoPedidoGraphQL | null {
-  return MAPA_ESTADO_A_GRAPHQL.get(estado) ?? null;
+  const clave = estado.trim();
+  return (
+    ALIAS_ESTADO_PEDIDO.get(clave) ??
+    ALIAS_ESTADO_PEDIDO.get(clave.toLowerCase()) ??
+    null
+  );
 }
 
-export function aEstadoBD(estado: EstadoPedidoGraphQL): EstadoPedidoBD {
-  const mapped = MAPA_ESTADO_A_BD.get(estado);
+export function aEstadoBD(estado: EstadoPedidoGraphQL | string): EstadoPedidoBD {
+  const clave = String(estado).trim();
+  const normalizado =
+    ALIAS_ESTADO_PEDIDO.get(clave) ??
+    ALIAS_ESTADO_PEDIDO.get(clave.toLowerCase()) ??
+    (ESTADOS_PERMITIDOS_SET.has(clave.toUpperCase())
+      ? (clave.toUpperCase() as EstadoPedidoGraphQL)
+      : null);
+
+  if (!normalizado) {
+    throw crearErrorGraphQL('BAD_USER_INPUT', 'Estado de pedido no válido');
+  }
+
+  const mapped = MAPA_ESTADO_A_BD.get(normalizado);
   if (!mapped) {
     throw crearErrorGraphQL('BAD_USER_INPUT', 'Estado de pedido no válido');
   }

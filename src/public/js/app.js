@@ -76,7 +76,7 @@ import { consultar } from './graphql.js';
     return producto.variedad.nombre || '';
   }
 
-  /* ------------------------------------------------------------- catálogo */
+  /* -------------------------------------------------------------- catálogo */
   function filtrarProductos(lista) {
     var tipo = (estado.tipo || '').toLowerCase();
     var variedad = (estado.variedad || '').toLowerCase();
@@ -287,31 +287,42 @@ import { consultar } from './graphql.js';
     feedback.className = 'form-feedback';
     feedback.textContent = 'Enviando…';
 
+    var mesaRaw = String(($('#pedido-mesa') && $('#pedido-mesa').value) || '').trim();
+    var mesaNum = mesaRaw ? Number.parseInt(mesaRaw, 10) : NaN;
+    var clienteInput = $('#pedido-cliente');
+    var cliente = String((clienteInput && clienteInput.value) || '').trim();
+
     var mutation =
-      'mutation CrearPedido($input: CrearPedidoInput!) {' +
-      '  crearPedido(input: $input) { id total mesa }' +
+      'mutation CrearPedido($input: NuevoPedidoInput!) {' +
+      '  crearPedido(input: $input) {' +
+      '    id total' +
+      '    mesa { id numero }' +
+      '  }' +
       '}';
 
-    var variables = {
-      input: {
-        mesa: $('#pedido-mesa').value,
-        cliente: $('#pedido-cliente').value,
-        items: estado.carrito.map(function (item) {
-          return { productoId: item.id, cantidad: item.cantidad };
-        }),
-      },
+    var input = {
+      items: estado.carrito.map(function (item) {
+        return { productoId: String(item.id), cantidad: Number(item.cantidad) };
+      }),
     };
+    if (!Number.isNaN(mesaNum) && mesaNum > 0) {
+      input.mesaId = mesaNum;
+    }
+    if (cliente) {
+      input.cliente = cliente;
+    }
 
     obtenerCsrf()
       .then(function () {
-        return consultar(mutation, variables, 'CrearPedido');
+        return consultar(mutation, { input: input }, 'CrearPedido');
       })
       .then(function (data) {
         var pedido = data && data.crearPedido;
+        var numMesa = pedido && pedido.mesa ? pedido.mesa.numero : mesaRaw;
         feedback.className = 'form-feedback is-ok';
         feedback.textContent =
           '¡Pedido #' + pedido.id + ' recibido! Total ' + money(pedido.total) +
-          '. Te atendemos en la mesa ' + pedido.mesa + '.';
+          (numMesa ? '. Te atendemos en la mesa ' + numMesa + '.' : '.');
         estado.carrito = [];
         guardarCarrito();
         renderCarrito();
@@ -323,9 +334,9 @@ import { consultar } from './graphql.js';
       });
   }
 
-  /* --------------------------------------------------------------- reseñas */
-  function cargarReseñas() {
-    var query = 'query Resenas { resenas { id autor texto } }';
+  /* ---------------------------------------------------------------- reseñas */
+  function cargarResenas() {
+    var query = 'query Resenas { resenas { id autor texto puntaje } }';
 
     return consultar(query, {}, 'Resenas')
       .then(function (data) {
@@ -363,23 +374,20 @@ import { consultar } from './graphql.js';
       });
   }
 
-  function enviarReseña(evento) {
+  function enviarResena(evento) {
     evento.preventDefault();
     var feedback = $('#resena-feedback');
     feedback.className = 'form-feedback';
     feedback.textContent = 'Publicando…';
 
     var mutation =
-      'mutation CrearResena($input: CrearResenaInput!) {' +
-      '  crearResena(input: $input) { id }' +
+      'mutation CrearResena($texto: String!,$puntaje: Int!) {' +
+      '  crearResena(texto: $texto, puntaje:$puntaje) { id }' +
       '}';
 
     var variables = {
-      input: {
-        autor: $('#resena-autor').value,
-        texto: $('#resena-texto').value,
-        calificacion: Number($('#resena-calificacion').value),
-      },
+      texto: $('#resena-texto').value,
+      puntaje: Number($('#resena-calificacion').value),
     };
 
     obtenerCsrf()
@@ -390,7 +398,7 @@ import { consultar } from './graphql.js';
         feedback.className = 'form-feedback is-ok';
         feedback.textContent = '¡Gracias por tu reseña!';
         $('#form-resena').reset();
-        cargarReseñas();
+        cargarResenas();
       })
       .catch(function (err) {
         feedback.className = 'form-feedback is-error';
@@ -441,10 +449,10 @@ import { consultar } from './graphql.js';
     });
 
     $('#form-pedido').addEventListener('submit', enviarPedido);
-    $('#form-resena').addEventListener('submit', enviarReseña);
+    $('#form-resena').addEventListener('submit', enviarResena);
 
     cargarProductos();
-    cargarReseñas();
+    cargarResenas();
     renderCarrito();
   }
 

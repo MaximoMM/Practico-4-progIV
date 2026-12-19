@@ -30,8 +30,8 @@ const TRANSICIONES_VALIDAS: Record<EstadoPedido, EstadoPedido[]> = {
 interface ServicioPedidos {
   obtenerPorId?: (id: string) => Promise<Record<string, unknown> | null>;
   listar?: (filtro?: { mesaId?: number; estado?: EstadoPedido }) => Promise<Array<Record<string, unknown>>>;
-  crear?: (input: NuevoPedidoPayload, usuarioId?: string) => Promise<Record<string, unknown>>;
-  cambiarEstado?: (id: string, estado: EstadoPedido) => Promise<Record<string, unknown>>;
+  crear?: (input: NuevoPedidoPayload, usuarioId?: string) => Promise<Record<string, unknown> | null>;
+  cambiarEstado?: (id: string, estado: EstadoPedido) => Promise<Record<string, unknown> | null>;
 }
 
 function obtenerPedidos(): ServicioPedidos {
@@ -43,12 +43,9 @@ function obtenerPedidos(): ServicioPedidos {
 }
 
 function mapearPedido(raw: Record<string, unknown>) {
-  const mesaIdNum =
-    raw.mesaId === null || raw.mesaId === undefined
-      ? raw.mesa_id === null || raw.mesa_id === undefined
-        ? null
-        : Number(raw.mesa_id)
-      : Number(raw.mesaId);
+  const mesaCandidata = raw.mesaId ?? raw.mesa_id ?? raw.mesa;
+  const mesaTexto = mesaCandidata === null || mesaCandidata === undefined ? '' : String(mesaCandidata).trim();
+  const mesaNum = mesaTexto !== '' && !Number.isNaN(Number(mesaTexto)) ? Number(mesaTexto) : null;
 
   const itemsRaw = Array.isArray(raw.items) ? raw.items : [];
   const items = itemsRaw.map((it, idx) => {
@@ -65,7 +62,12 @@ function mapearPedido(raw: Record<string, unknown>) {
 
   return {
     id: String(raw.id),
-    mesa: mesaIdNum !== null ? ({ id: String(mesaIdNum), numero: mesaIdNum } as never) : null,
+    mesa:
+      mesaNum !== null
+        ? ({ id: String(mesaNum), numero: mesaNum } as never)
+        : mesaTexto
+          ? ({ id: mesaTexto, numero: mesaTexto } as never)
+          : null,
     estado: String(raw.estado ?? EstadoPedido.Pendiente) as EstadoPedido,
     items,
     total: Number(raw.total ?? 0),
@@ -118,11 +120,28 @@ export const pedidoResolvers: Resolvers = {
         });
       }
 
-      const creado = await servicio.crear(
-        parsed.data,
-        ctx.usuario ? String(ctx.usuario.id) : undefined,
-      );
-      return mapearPedido(creado);
+      try {
+        const creado = await servicio.crear(
+          parsed.data,
+          ctx.usuario ? String(ctx.usuario.id) : undefined,
+        );
+        if (!creado) {
+          throw new GraphQLError('No se pudo crear el pedido', {
+            extensions: { code: 'INTERNAL_SERVER_ERROR' },
+          });
+        }
+        return mapearPedido(creado);
+      } catch (err) {
+        if (err instanceof GraphQLError) throw err;
+        const esValidacion =
+          err instanceof Error &&
+          (err.name === 'ErrorValidacion' ||
+            /debe ser un n[úu]mero entero v[áa]lido|no existe|debe contener|permitidos/i.test(err.message));
+        throw new GraphQLError(
+          esValidacion ? err.message : 'No se pudo crear el pedido',
+          { extensions: { code: esValidacion ? 'BAD_USER_INPUT' : 'INTERNAL_SERVER_ERROR' } },
+        );
+      }
     },
 
     cambiarEstadoPedido: async (_parent, args, ctx) => {
@@ -149,8 +168,24 @@ export const pedidoResolvers: Resolvers = {
         );
       }
 
-      const actualizado = await servicio.cambiarEstado(String(args.id), estadoDestino);
-      return mapearPedido(actualizado);
+      try {
+        const actualizado = await servicio.cambiarEstado(String(args.id), estadoDestino);
+        if (!actualizado) {
+          throw new GraphQLError('No se pudo actualizar el pedido', {
+            extensions: { code: 'INTERNAL_SERVER_ERROR' },
+          });
+        }
+        return mapearPedido(actualizado);
+      } catch (err) {
+        if (err instanceof GraphQLError) throw err;
+        const esValidacion =
+          err instanceof Error &&
+          (err.name === 'ErrorValidacion' || /permitidos|entero v[áa]lido/i.test(err.message));
+        throw new GraphQLError(
+          esValidacion ? err.message : 'No se pudo actualizar el pedido',
+          { extensions: { code: esValidacion ? 'BAD_USER_INPUT' : 'INTERNAL_SERVER_ERROR' } },
+        );
+      }
     },
   },
 
