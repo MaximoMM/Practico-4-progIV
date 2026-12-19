@@ -102,7 +102,7 @@ import { consultar } from './graphql.js';
       'query Catalogo {' +
       '  productos {' +
       '    id nombre precio tipo tamanio' +
-      '    variedad { id nombre }' +
+      '    variedad { nombre }' +
       '  }' +
       '}';
 
