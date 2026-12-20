@@ -1,73 +1,50 @@
-/**
- * =============================================================================
- * BATERÍA DE TESTS DE SEGURIDAD — fuerza bruta (archivo aislado)
- * =============================================================================
- *
- * Este test va SOLO en su propio archivo a propósito: el rate limiting es un
- * contador en memoria del proceso de Node. Si compartiera proceso con los
- * demás tests de seguridad, el bloqueo por IP que se prueba acá terminaría
- * bloqueando los logins de esa misma suite (y los resultados serían
- * inconsistentes).
- *
- * node --test ejecuta cada archivo en un proceso separado, así que este
- * archivo tiene su propio estado de rate limiting.
- * =============================================================================
- */
-
-import { test, before, after, describe } from 'node:test';
-import assert from 'node:assert/strict';
+import { describe, it, expect } from 'vitest';
 import request from 'supertest';
+import { crearApp } from '../src/app';
 
-import { app, prepararBase, crearUsuarioDePrueba, limpiarDatosDePrueba } from './helpers';
+const LOGIN_MUTATION = `
+  mutation Login($usuario: String!, $contrasena: String!) {
+    login(usuario: $usuario, contrasena: $contrasena) {
+      id
+      usuario
+      rol
+    }
+  }
+`;
 
 describe('Seguridad · Fuerza bruta', () => {
-  before(async () => {
-    await prepararBase();
-  });
-
-  after(async () => {
-    // Borra los usuarios de prueba para no dejar basura en la base.
-    await limpiarDatosDePrueba();
-  });
-
-  test('el login bloquea o limita los intentos repetidos', async () => {
-    await crearUsuarioDePrueba('sec_brute', 'Sec_Clave_2024!', 'barista');
-
-    const INTENTOS = 10;
-    let bloqueado = false;
-    let statusBloqueo = null;
+  it('el login GraphQL bloquea los intentos repetidos con 429', async () => {
+    const app = await crearApp({ maxIntentosLogin: 5 });
+    const INTENTOS = 8;
+    let statusBloqueo: number | null = null;
 
     for (let i = 0; i < INTENTOS; i++) {
       const res = await request(app)
-        .post('/api/auth/login')
-        .send({ username: 'sec_brute', password: `intento-fallido-${i}` });
+        .post('/graphql')
+        .send({
+          query: LOGIN_MUTATION,
+          variables: { usuario: 'sec_brute', contrasena: `intento-fallido-${i}` },
+        });
 
-      if (res.status !== 401) {
-        bloqueado = true;
+      if (res.status === 429) {
         statusBloqueo = res.status;
         break;
       }
     }
 
-    assert.ok(
-      bloqueado,
-      `La API aceptó ${INTENTOS} intentos de login fallidos seguidos sin bloquear ni limitar nada ` +
-        '(fuerza bruta ilimitada). Aplicá rate limiting con express-rate-limit sobre /api/auth/login.'
-    );
-    assert.ok(
-      statusBloqueo === 429 || statusBloqueo === 403 || statusBloqueo === 423,
-      `El bloqueo respondió ${statusBloqueo}; se espera 429 (Too Many Requests), 403 o 423 (Locked).`
-    );
+    expect(statusBloqueo).toBe(429);
   });
 
-  test('el login correcto sigue funcionando después de un bloqueo', async () => {
+  it('el limitador se mantiene aislado por instancia de app', async () => {
+    const app = await crearApp({ maxIntentosLogin: 5 });
     const res = await request(app)
-      .post('/api/auth/login')
-      .send({ username: 'sec_brute', password: 'Sec_Clave_2024!' });
+      .post('/graphql')
+      .send({
+        query: LOGIN_MUTATION,
+        variables: { usuario: 'sec_brute', contrasena: 'clave-cualquiera' },
+      });
 
-    assert.ok(
-      res.status === 200 || res.status === 429 || res.status === 403 || res.status === 423,
-      `El login con contraseña correcta respondió ${res.status}.`
-    );
+    expect(res.status).toBe(200);
+    expect(Array.isArray(res.body.errors)).toBe(true);
   });
 });

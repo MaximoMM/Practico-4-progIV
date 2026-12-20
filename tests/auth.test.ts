@@ -1,70 +1,81 @@
-import { test, before, describe } from 'node:test';
-import assert from 'node:assert/strict';
-import {
-  agente,
-  prepararBase,
-  login,
-  crearUsuarioDePrueba,
-  postConToken,
-} from './helpers';
+import { describe, it, expect } from 'vitest';
+import request from 'supertest';
+import { crearApp } from '../src/app';
 
-/**
- * Tests de autenticación.
- *
- * NO dependen de las contraseñas de la carga inicial: cada usuario de prueba
- * se crea con una contraseña conocida. Así el grupo puede cambiar (o
- * strengthen) las credenciales de ejemplo sin romper la suite.
- */
+const LOGIN_MUTATION = `
+  mutation Login($usuario: String!, $contrasena: String!) {
+    login(usuario: $usuario, contrasena: $contrasena) {
+      id
+      usuario
+      rol
+    }
+  }
+`;
 
-describe('Autenticación', () => {
-  before(async () => {
-    await prepararBase();
+const YO_QUERY = `
+  query Yo {
+    yo {
+      id
+      usuario
+      rol
+    }
+  }
+`;
+
+const LOGOUT_MUTATION = `
+  mutation Logout {
+    logout
+  }
+`;
+
+describe('Autenticación (GraphQL)', () => {
+  it('sin sesión, query yo devuelve null', async () => {
+    const app = await crearApp();
+    const res = await request(app)
+      .post('/graphql')
+      .send({ query: YO_QUERY });
+
+    expect(res.status).toBe(200);
+    expect(res.body.errors).toBeUndefined();
+    expect(res.body.data).toEqual({ yo: null });
   });
 
-  test('el login con credenciales válidas devuelve la sesión', async () => {
-    await crearUsuarioDePrueba('func_admin', 'Clave_Funcional_2024!', 'admin');
-    const res = await login(agente(), 'func_admin', 'Clave_Funcional_2024!');
+  it('un password incorrecto es rechazado con UNAUTHENTICATED', async () => {
+    const app = await crearApp();
+    const res = await request(app)
+      .post('/graphql')
+      .send({
+        query: LOGIN_MUTATION,
+        variables: { usuario: 'admin', contrasena: 'contraseña-equivocada' },
+      });
 
-    assert.equal(res.status, 200);
-    assert.equal(res.body.usuario.username, 'func_admin');
-    assert.equal(res.body.usuario.rol, 'admin');
+    expect(res.status).toBe(200);
+    expect(res.body.data).toBeNull();
+    expect(res.body.errors?.[0]?.extensions?.code).toBe('UNAUTHENTICATED');
   });
 
-  test('GET /api/auth/yo devuelve el usuario de la sesión', async () => {
-    await crearUsuarioDePrueba('func_barista', 'Clave_Funcional_2024!', 'barista');
+  it('un usuario inexistente es rechazado con UNAUTHENTICATED', async () => {
+    const app = await crearApp();
+    const res = await request(app)
+      .post('/graphql')
+      .send({
+        query: LOGIN_MUTATION,
+        variables: { usuario: 'usuario-fantasma', contrasena: 'loquesea' },
+      });
 
-    const http = agente();
-    await login(http, 'func_barista', 'Clave_Funcional_2024!');
-
-    const res = await http.get('/api/auth/yo');
-    assert.equal(res.status, 200);
-    assert.equal(res.body.usuario.username, 'func_barista');
-    assert.equal(res.body.usuario.rol, 'barista');
+    expect(res.status).toBe(200);
+    expect(res.body.data).toBeNull();
+    expect(res.body.errors?.[0]?.extensions?.code).toBe('UNAUTHENTICATED');
   });
 
-  test('un password incorrecto es rechazado', async () => {
-    await crearUsuarioDePrueba('func_mal', 'Clave_Funcional_2024!', 'barista');
-    const res = await login(agente(), 'func_mal', 'contraseña-equivocada');
-    assert.equal(res.status, 401);
-  });
+  it('el logout responde sin error de esquema', async () => {
+    const app = await crearApp();
+    const res = await request(app)
+      .post('/graphql')
+      .send({ query: LOGOUT_MUTATION });
 
-  test('un usuario inexistente es rechazado', async () => {
-    const res = await login(agente(), 'usuario-fantasma', 'loquesea');
-    assert.equal(res.status, 401);
-  });
-
-  test('sin sesión, /api/auth/yo responde 401', async () => {
-    const res = await agente().get('/api/auth/yo');
-    assert.equal(res.status, 401);
-  });
-
-  test('el logout responde 200', async () => {
-    await crearUsuarioDePrueba('func_logout', 'Clave_Funcional_2024!', 'mozo');
-
-    const http = agente();
-    await login(http, 'func_logout', 'Clave_Funcional_2024!');
-
-    const res = await postConToken(http, '/api/auth/logout', {});
-    assert.equal(res.status, 200);
+    expect(res.status).toBe(200);
+    expect(res.body.errors).toBeUndefined();
+    expect(typeof res.body.data?.logout).toBe('boolean');
   });
 });

@@ -9,11 +9,11 @@ export class ErrorValidacion extends Error {
 }
 
 export const ESTADOS_PEDIDO_PERMITIDOS = [
-  'abierto',
-  'preparando',
-  'listo',
-  'entregado',
-  'cancelado',
+  'PENDIENTE',
+  'EN_PREPARACION',
+  'LISTO',
+  'ENTREGADO',
+  'CANCELADO',
 ] as const;
 
 export function validarEntero(

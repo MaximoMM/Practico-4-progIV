@@ -11,6 +11,16 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts"],
-  "exclude": ["node_modules", "src/public"]
+  "include": [
+    "src/**/*.ts",
+    "tests/**/*.ts",
+    "scripts/**/*.ts",
+    "playwright.config.ts",
+    "codegen.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "src/public",
+    "tests/e2e/**/*.spec.ts"
+  ]
 }
