@@ -228,6 +228,17 @@ El apunte es explícito: **se observa y se defiende, no se automatiza**.
 
 ---
 
-## 7. Entregables del alumno
+## 7. Arquitectura GraphQL y resolvers
+
+El servidor monta Apollo Server 4 sobre Express en `POST /graphql`, usando `src/graphql/schema.graphql` como única fuente de verdad y `npm run codegen` para generar los tipos en `src/graphql/generated/types.ts`.
+
+* **Resolvers delgados (`src/graphql/resolvers/`):** cada archivo agrupa los resolvers de su dominio/tipo. Su responsabilidad es validar entradas (por ejemplo con Zod en mutaciones), verificar autenticación/autorización y delegar la lógica de negocio y el acceso a datos en `src/services/`.
+* **Resolvers de campo y relaciones:** campos relacionales como `Pedido.mesa`, `Mesa.pedidos` e `ItemPedido.producto` tienen su propio resolver para resolver datos anidados solo cuando se piden, aplicando controles de rol también a nivel de campo (evitando fugas por relaciones).
+* **Contexto y DataLoader (`contexto.ts` y `loaders.ts`):** en cada request se construye el contexto con el usuario de la sesión y las instancias de DataLoader por petición, agrupando lecturas por lote para evitar consultas N+1.
+* **Seguridad en el pipeline (`seguridad.ts`):** concentra las validaciones y el formateo de errores (profundidad, alias, costo/complejidad, rechazo de batching y enmascaramiento en `formatError` sin filtrar stack traces, SQL ni sugerencias de esquema).
+
+---
+
+## 8. Entregables del alumno
 
 Copiar el link del repositorio en [`Documento de Google Sheet`](https://docs.google.com/spreadsheets/d/1pDqMmQXn5BgECrv8xF_jXD2uE_Iyz9xq38HmnOxnvBU/edit?gid=0#gid=0)
